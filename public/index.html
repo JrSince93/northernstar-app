@@ -1106,6 +1106,23 @@ var SCHADS_SLEEPOVER_ACTIVE_MIN_HRS = 1;
 // NDIS participant-plan travel BILLING rates in _buildInvLines/blRate (which
 // bill the participant's plan, a different concept — do not merge them).
 var EMPLOYEE_TRAVEL_KM_RATE = 0.99;
+// Unpaid lunch: an ordinary (non-sleepover) shift of MORE than 5 clock hours
+// has 30 minutes deducted from paid hours, at that shift's own day rate.
+// Judged per shift, never per day. Exactly 5.00h gets nothing. Payroll only:
+// NDIS invoicing does not read this.
+var UNPAID_BREAK_THRESHOLD_HRS = 5;
+var UNPAID_BREAK_MINS = 30;
+// Minutes of unpaid lunch for one ordinary shift of clockHrs. Compared in
+// whole minutes so float noise can't push exactly 5.00h over the line.
+function unpaidBreakMinsFor(clockHrs){
+  var mins=Math.round((parseFloat(clockHrs)||0)*60);
+  return mins>UNPAID_BREAK_THRESHOLD_HRS*60?UNPAID_BREAK_MINS:0;
+}
+// Paid hours for one ordinary shift after the unpaid lunch.
+function paidHrsAfterBreak(clockHrs){
+  var h=parseFloat(clockHrs)||0;
+  return +(h-unpaidBreakMinsFor(h)/60).toFixed(2);
+}
 var pendingExportPlatform = null;
 var S = {tx:[],emps:[],runs:[],participants:[],dd:{description:[],type:[]},curMonth:new Date().getMonth(),editEmpId:null,ddField:null,ddTargetId:null,ch:{},wiseTransfers:[],invoiceLedger:[],_lastGenInvoice:null,shiftTypes:[],scheduleBlocks:[],tsNameMap:[],recurringExpenses:[],recurringInstances:[],dismissedCandidates:[],expMonth:null,cbYear:YEAR,plYear:YEAR,role:null,staff:null};
 
@@ -3897,6 +3914,13 @@ function buildPayslipHtml(run) {
           else { rate=br; rType='Weekday'; }
           var rowType = shiftLabel + ' — ' + rType;
           var hrs=parseFloat(d.hrs)||0;
+          // Unpaid lunch (rows saved with unpaid_break_mins; d.hrs is already
+          // the paid hours). Rows without the field render exactly as before.
+          var brkMins=parseFloat(d.unpaid_break_mins)||0;
+          if(brkMins>0){
+            var clkHrs=(d.clock_hrs!=null&&!isNaN(parseFloat(d.clock_hrs)))?parseFloat(d.clock_hrs):hrs+brkMins/60;
+            rowType+=', '+clkHrs.toFixed(1)+'h less '+brkMins+' min unpaid lunch, '+hrs.toFixed(1)+'h paid';
+          }
           // Prefer the rate and amount captured at processing time — import
           // runs and manual per-block rates both store them, and rendering the
           // stored pair is the only way the payslip lines are guaranteed to sum
@@ -10616,15 +10640,21 @@ function tsDayType(dateStr){
 
 // Compute per-employee hour/sleepover totals from included shifts
 function tsTotals(shifts){
-  var tot={wd:0,sat:0,sun:0,ph:0,sleep:0,activeMins:0};
+  // Buckets hold PAID hours: an ordinary shift over 5h loses its 30 min unpaid
+  // lunch from the bucket of its own start date. breakMins/breakShifts let the
+  // review card and Stage 3 show why paid hours sit below the clock window.
+  var tot={wd:0,sat:0,sun:0,ph:0,sleep:0,activeMins:0,breakMins:0,breakShifts:0};
   shifts.forEach(function(s){
     if(!s.included)return;
     if(s.shiftKind==='sleepover'){tot.sleep++;tot.activeMins+=s.activeMins||0;return;}
+    var brk=unpaidBreakMinsFor(s.duration);
+    var paid=paidHrsAfterBreak(s.duration);
+    if(brk>0){tot.breakMins+=brk;tot.breakShifts++;}
     var dt=tsDayType(s.date);
-    if(dt.label==='PH')tot.ph+=s.duration;
-    else if(dt.label==='Sat')tot.sat+=s.duration;
-    else if(dt.label==='Sun')tot.sun+=s.duration;
-    else tot.wd+=s.duration;
+    if(dt.label==='PH')tot.ph+=paid;
+    else if(dt.label==='Sat')tot.sat+=paid;
+    else if(dt.label==='Sun')tot.sun+=paid;
+    else tot.wd+=paid;
   });
   return tot;
 }
@@ -10730,7 +10760,8 @@ function renderTsEmpCard(er,idx){
   var footer='Wkday <b>'+tot.wd.toFixed(1)+'h</b> · Sat <b>'+tot.sat.toFixed(1)+'h</b>'
     +' · Sun <b>'+tot.sun.toFixed(1)+'h</b> · PH <b>'+tot.ph.toFixed(1)+'h</b>'
     +' · Sleepovers <b>'+tot.sleep+'</b>'
-    +(tot.sleep>0?' · Active mins <b>'+tot.activeMins+'</b>':'');
+    +(tot.sleep>0?' · Active mins <b>'+tot.activeMins+'</b>':'')
+    +(tot.breakShifts>0?' · Unpaid lunch <b>'+tot.breakShifts+' × '+UNPAID_BREAK_MINS+' min</b> <span style="color:var(--text3)">(hours shown are paid)</span>':'');
 
   // Incomplete (still-clocked-in) shifts: informational note only — never a
   // blocker, never billed. Surfaces a worker who hadn't clocked out at export.
@@ -10854,7 +10885,10 @@ function renderTsShiftRow(er,idx,s,si){
     +'<td style="padding:5px 8px;text-align:center">'+dayChip+'</td>'
     +'<td style="padding:5px 8px">'+ptCell+'</td>'
     +'<td style="padding:5px 8px;font-family:monospace;white-space:nowrap">'+s['in']+' – '+s.out+(s.crossesMidnight?' &#8987;':'')+'</td>'
-    +'<td style="padding:5px 8px;text-align:center">'+s.duration.toFixed(1)+'</td>'
+    +'<td style="padding:5px 8px;text-align:center">'+s.duration.toFixed(1)
+      +((s.shiftKind!=='sleepover'&&unpaidBreakMinsFor(s.duration)>0)
+        ?'<div style="font-size:10px;color:var(--text3);white-space:nowrap" title="Over 5h: 30 min unpaid lunch">'+paidHrsAfterBreak(s.duration).toFixed(1)+' paid, &minus;'+unpaidBreakMinsFor(s.duration)+'m lunch</div>':'')
+      +'</td>'
     +'<td style="padding:5px 8px">'+stCell+'</td>'
     +'<td style="padding:5px 8px">'+actCell+'</td>'
     +'</tr>';
@@ -11228,13 +11262,17 @@ function tsPriceRun(emp, includedShifts){
 
   shifts.forEach(function(s){
     if(s.shiftKind==='sleepover') return; // priced below, as flat + active
-    var hrs=parseFloat(s.duration)||0;
-    if(!(hrs>0)) return;
+    var clockHrs=parseFloat(s.duration)||0;
+    if(!(clockHrs>0)) return;
+    // Unpaid lunch: over 5 clock hours pays 30 min less, at this shift's rate.
+    var breakMins=unpaidBreakMinsFor(clockHrs);
+    var hrs=paidHrsAfterBreak(clockHrs);
     var dayType=TS_DAY_TYPE_BY_LABEL[tsDayType(s.date).label]||'weekday';
     var rate=getEmployeeDayRate(emp,dayType);
     var amt=+(hrs*rate).toFixed(2);
     lines.push({date:s.date,dayType:dayType,kind:'ordinary',hrs:+hrs,rate:rate,amt:amt,
-      label:tsDayTypeName(dayType),shift:s});
+      clockHrs:clockHrs,breakMins:breakMins,
+      label:tsDayTypeName(dayType)+(breakMins?' ('+clockHrs.toFixed(1)+'h less '+breakMins+' min unpaid lunch)':''),shift:s});
     hourlyGross+=amt;
   });
 
@@ -11333,7 +11371,8 @@ function renderTsStage3(){
         +'<span id="ts-caret-'+eid_+'" style="color:var(--text3);font-size:10px;margin-right:4px">&#9656;</span>'
         +(emp?emp.name:er.employeeName)+'</span>'
         +(isContractor?'<div style="font-size:10px;color:var(--text3);font-weight:400">Contractor</div>':'')+'</td>'
-      +'<td style="padding:7px 10px;font-size:12px;color:var(--text2)">'+totalHrs.toFixed(1)+'h total</td>'
+      +'<td style="padding:7px 10px;font-size:12px;color:var(--text2)">'+totalHrs.toFixed(1)+'h paid'
+        +(tot.breakShifts>0?'<div style="font-size:10px;color:var(--text3)">after '+tot.breakShifts+' × '+UNPAID_BREAK_MINS+' min unpaid lunch</div>':'')+'</td>'
       +'<td style="padding:7px 10px;font-size:12px;color:var(--text2)">'+tot.wd.toFixed(1)+'h wd / '+tot.sat.toFixed(1)+'h sat / '+tot.sun.toFixed(1)+'h sun / '+tot.ph.toFixed(1)+'h PH</td>'
       +'<td style="padding:7px 10px;font-size:12px;color:#bc8cff">'+tot.sleep+' sleepovers'+(tot.sleep>0?' ('+tot.activeMins+' active min)':'')+'</td>'
       +'<td style="padding:7px 10px;font-size:12px;color:var(--gold)">'+(totalKm>0?totalKm.toFixed(1)+'km · '+fmt(travelAmt):'&mdash;')+'</td>'
@@ -11485,7 +11524,12 @@ async function tsCreatePayRuns(){
         // employee profile (which drifts the moment a rate is edited, and was
         // how PH hours came out at a different figure from gross_pay).
         var ol=priced.lines.find(function(l){ return l.kind==='ordinary'&&l.shift===s; });
-        if(ol){ row.rate=ol.rate; row.pay_amt=ol.amt; }
+        if(ol){
+          row.rate=ol.rate; row.pay_amt=ol.amt;
+          // hrs is PAID hours so rows still sum to hours_worked and pay_amt =
+          // hrs × rate. The clock window and the lunch are kept beside it.
+          if(ol.breakMins>0){ row.hrs=ol.hrs; row.clock_hrs=ol.clockHrs; row.unpaid_break_mins=ol.breakMins; }
+        }
       }
       if(isSleep){
         // Attach the flat/active split so genPayslip renders the two lines
