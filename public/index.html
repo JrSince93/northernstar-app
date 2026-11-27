@@ -6367,10 +6367,13 @@ function ctEnrichResults(parsedResults){
 
 // Re-run only shift-type matching across all enriched results (called after a new
 // shift type is created inline so sibling shifts snap to it immediately).
+// Operator decisions are never overwritten: a shift marked one-off, or one
+// whose block was picked by hand (s.manualPick), keeps what was chosen.
 function ctRematchShiftTypes(enrichedResults){
   enrichedResults.forEach(function(er){
     (er.shifts||[]).forEach(function(s){
       if(!s.participantId)return;
+      if(s.shiftTypeStatus==='oneoff'||s.manualPick)return;
       var stRes=ctMatchShiftType(s,s.participantId);
       s.shiftTypeId=stRes.shiftTypeId;
       s.shiftTypeStatus=stRes.status;
@@ -10637,7 +10640,8 @@ function tsBlockerCount(){
     (er.shifts||[]).forEach(function(s){
       if(!s.included)return;
       if(!s.participantId)n++;
-      if(!s.shiftTypeId)n++;
+      // A one-off (custom hours) is resolved without a block.
+      if(!s.shiftTypeId&&s.shiftTypeStatus!=='oneoff')n++;
     });
   });
   return n;
@@ -10813,7 +10817,17 @@ function renderTsShiftRow(er,idx,s,si){
 
   // Shift-type cell
   var stPill='',stCell='';
-  if(s.shiftTypeId){
+  if(s.shiftTypeStatus==='oneoff'){
+    // One-off (custom hours): no block. Priced hourly at the start date's day
+    // rate unless the sleepover box is ticked. Review-modal state only.
+    var ooSleep=s.shiftKind==='sleepover';
+    var ooCross=!ooSleep&&(s.crossesMidnight||ctTimeToMins(s.out)<=ctTimeToMins(s['in']));
+    stCell='<span style="background:rgba(59,130,246,.15);color:#3b82f6;font-size:10px;font-weight:700;border-radius:8px;padding:2px 6px;margin-right:4px">One-off</span>'
+      +'Custom hours'
+      +'&nbsp;<button style="font-size:10px;background:none;border:none;color:var(--text3);cursor:pointer" onclick="tsOpenStPicker('+idx+','+si+')">&#x270E;</button>'
+      +'<label style="display:block;font-size:10px;color:var(--text2);cursor:pointer;margin-top:2px"><input type="checkbox"'+(ooSleep?' checked':'')+' onchange="tsSetOneoffSleep('+idx+','+si+',this.checked)" style="vertical-align:middle"> Sleepover</label>'
+      +(ooCross?'<div style="font-size:10px;color:#d97706;margin-top:2px">&#9888; Crosses midnight: all hours at '+tsDayTypeName(TS_DAY_TYPE_BY_LABEL[dt.label]||'weekday')+' rate</div>':'');
+  }else if(s.shiftTypeId){
     var st=(S.scheduleBlocks||[]).find(function(t){return t.id===s.shiftTypeId;});
     var pillColor=s.shiftTypeStatus==='confident'?'#16a34a':s.shiftTypeStatus==='suggested'?'#d97706':'#dc2626';
     var pillBg=s.shiftTypeStatus==='confident'?'rgba(22,163,74,.15)':s.shiftTypeStatus==='suggested'?'rgba(217,119,6,.15)':'rgba(220,38,38,.15)';
@@ -10869,7 +10883,12 @@ function tsSetParticipant(erIdx,si,ptId){
   var er=_tsEnriched[erIdx];if(!er)return;
   var s=er.shifts[si];if(!s)return;
   s.participantId=ptId||null;
-  // Re-run shift-type matching for this shift
+  // Re-run shift-type matching for this shift.
+  // A one-off doesn't depend on the participant, so it survives the change.
+  // A hand-picked block belonged to the previous participant, so that pick is
+  // dropped and the shift is re-matched against the new participant's blocks.
+  if(s.shiftTypeStatus==='oneoff'){refreshTsCard(erIdx);return;}
+  s.manualPick=false;
   if(s.participantId){
     var stRes=ctMatchShiftType(s,s.participantId);
     s.shiftTypeId=stRes.shiftTypeId;s.shiftTypeStatus=stRes.status;s.shiftKind=stRes.shiftKind;
@@ -10880,14 +10899,55 @@ function tsSetParticipant(erIdx,si,ptId){
   refreshTsCard(erIdx);
 }
 
+// "HH:MM:SS" or "HH:MM" -> "HH:MM".
+function tsHHMM(t){ return String(t||'').slice(0,5); }
+
+// days_of_week (0=Sun..6=Sat) -> "Mon–Fri", "Thu, Sat", "Every day".
+// Listed Mon..Sun; runs of 3+ consecutive days collapse to a range.
+function tsBlockDaysLabel(days){
+  var NM=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  var order=[1,2,3,4,5,6,0];
+  var set={};(Array.isArray(days)?days:[]).forEach(function(d){set[d]=true;});
+  var on=order.filter(function(d){return set[d];});
+  if(!on.length)return'No days';
+  if(on.length===7)return'Every day';
+  var parts=[],i=0;
+  while(i<on.length){
+    var j=i;
+    while(j+1<on.length&&order.indexOf(on[j+1])===order.indexOf(on[j])+1)j++;
+    if(j-i>=2)parts.push(NM[on[i]]+'–'+NM[on[j]]);
+    else for(var k=i;k<=j;k++)parts.push(NM[on[k]]);
+    i=j+1;
+  }
+  return parts.join(', ');
+}
+
+function tsBlockOptionLabel(t){
+  return String(t.name||'Block')+' · '+tsBlockDaysLabel(t.days_of_week)+' · '+tsHHMM(t.start_time)+'–'+tsHHMM(t.end_time);
+}
+
 function tsStDropdown(erIdx,si,participantId){
   var types=participantId?(S.scheduleBlocks||[]).filter(function(t){return t.participant_id===participantId&&t.active!==false;}):[];
-  var opts=types.map(function(t){
-    return'<option value="'+t.id+'">'+t.name+' ('+(t.start_time||'')+'–'+(t.end_time||'')+')</option>';
-  }).join('');
-  return'<select style="font-size:11px;padding:3px 6px;max-width:160px" onchange="tsSetShiftType('+erIdx+','+si+',this.value)">'
+  // Blocks scheduled on this shift's weekday first; the rest stay pickable
+  // under "Other days" as a manual override.
+  var s=(_tsEnriched[erIdx]&&_tsEnriched[erIdx].shifts)?_tsEnriched[erIdx].shifts[si]:null;
+  var dow=null;
+  if(s&&s.date){
+    var dp=String(s.date).split('-');
+    if(dp.length===3){var dd=new Date(+dp[0],+dp[1]-1,+dp[2]);if(!isNaN(dd.getTime()))dow=dd.getDay();}
+  }
+  var esc=function(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');};
+  var byStart=function(a,b){return String(a.start_time||'').localeCompare(String(b.start_time||''));};
+  var onDay=types.filter(function(t){return dow!==null&&Array.isArray(t.days_of_week)&&t.days_of_week.indexOf(dow)!==-1;}).sort(byStart);
+  var other=types.filter(function(t){return onDay.indexOf(t)===-1;}).sort(byStart);
+  var optOf=function(t){return'<option value="'+t.id+'">'+esc(tsBlockOptionLabel(t))+'</option>';};
+  var DOWN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  var opts=(onDay.length?'<optgroup label="'+(dow!==null?DOWN[dow]:'This day')+'">'+onDay.map(optOf).join('')+'</optgroup>':'')
+    +(other.length?'<optgroup label="Other days">'+other.map(optOf).join('')+'</optgroup>':'');
+  return'<select style="font-size:11px;padding:3px 6px;max-width:240px" onchange="tsSetShiftType('+erIdx+','+si+',this.value)">'
     +'<option value="">-- shift block --</option>'
     +opts
+    +(participantId?'<option value="__oneoff__">One-off (custom hours)</option>':'')
     +(participantId?'<option value="__new__">＋ New shift block…</option>':'')
     +'</select>';
 }
@@ -10896,17 +10956,28 @@ function tsOpenStPicker(erIdx,si){
   var er=_tsEnriched[erIdx];if(!er)return;
   var s=er.shifts[si];if(!s)return;
   s.shiftTypeId=null;s.shiftTypeStatus='unmatched';
+  // Re-opening the picker clears the previous decision (block pick or one-off).
+  s.manualPick=false;s.shiftKind=null;
   refreshTsCard(erIdx);
 }
 
 function tsSetShiftType(erIdx,si,stId){
   var er=_tsEnriched[erIdx];if(!er)return;
   var s=er.shifts[si];if(!s)return;
+  if(stId==='__oneoff__'){
+    // One-off (custom hours): nothing is written to schedule_blocks. Ordinary
+    // hourly unless the row's Sleepover box is ticked (tsSetOneoffSleep).
+    s.shiftTypeId=null;s.shiftTypeStatus='oneoff';s.shiftKind='standard';
+    s.manualPick=false;s.activeMins=0;
+    refreshTsCard(erIdx);
+    return;
+  }
   if(stId==='__new__'){
     // Open inline shift-block creator
     _tsNewSTContext={erIdx:erIdx,si:si};
     var ptId=s.participantId;
-    var guessKind=(s.crossesMidnight||s.duration>=8)?'sleepover':'standard';
+    // Only crossing midnight suggests a sleepover; a long daytime shift doesn't.
+    var guessKind=s.crossesMidnight?'sleepover':'standard';
     eid('ts-st-name').value='';
     eid('ts-st-kind').value=guessKind;
     eid('ts-st-start').value=s['in'];
@@ -10943,10 +11014,22 @@ function tsSetShiftType(erIdx,si,stId){
   if(stId){
     var t=(S.scheduleBlocks||[]).find(function(t){return t.id===stId;});
     s.shiftTypeStatus='confident';s.shiftKind=t?t.shift_kind:null;
+    s.manualPick=true; // ctRematchShiftTypes leaves hand-picked blocks alone
     if(s.shiftKind==='sleepover'&&!s.activeMins)s.activeMins=SCHADS_SLEEPOVER_ACTIVE_MIN_HRS*60;
   }else{
-    s.shiftTypeStatus='unmatched';s.shiftKind=null;
+    s.shiftTypeStatus='unmatched';s.shiftKind=null;s.manualPick=false;
   }
+  refreshTsCard(erIdx);
+}
+
+// Sleepover toggle on a one-off row. Ticked: priced as a sleepover with no
+// block (employee's flat rate, end-anchored active segment, 60 active min by
+// default). Unticked: ordinary hourly.
+function tsSetOneoffSleep(erIdx,si,checked){
+  var er=_tsEnriched[erIdx];if(!er)return;
+  var s=er.shifts[si];if(!s||s.shiftTypeStatus!=='oneoff')return;
+  s.shiftKind=checked?'sleepover':'standard';
+  s.activeMins=checked?SCHADS_SLEEPOVER_ACTIVE_MIN_HRS*60:0;
   refreshTsCard(erIdx);
 }
 
@@ -11020,6 +11103,8 @@ function tsSetActiveMins(erIdx,si,mins){
   var er=_tsEnriched[erIdx];if(!er)return;
   var s=er.shifts[si];if(!s)return;
   s.activeMins=mins||0;
+  // One-off sleepovers keep the 1-hour active minimum.
+  if(s.shiftTypeStatus==='oneoff'&&s.shiftKind==='sleepover')s.activeMins=Math.max(SCHADS_SLEEPOVER_ACTIVE_MIN_HRS*60,s.activeMins);
   // Update footer totals only — lightweight refresh
   refreshTsCard(erIdx);
 }
