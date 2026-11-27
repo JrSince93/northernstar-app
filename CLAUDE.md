@@ -291,6 +291,11 @@ An instance's `month` always derives from its **transaction's date** (`expTxMont
 - An instance whose month is before its expense's `tracked_since` (`expInstanceBeforeTracking`) gets no card. `expActiveClaimedTxIds`, which drives only the display lists, ignores it, so the transaction it holds still shows up. Before this rule, the Aug 2026 PDH rent was held by a hidden July instance and appeared in no list at all. The auto-matcher (`used`), near-match detection and the back-fill still count **every** linked transaction, so none of them links one transaction to two instances. Keep it that way.
 - The Match picker with no search term lists unmatched expenses in the **instance's** month ±`EXP_MATCH_EDGE_DAYS` (3) days by paid date, not the tab's month. Wise rows carry the UTC day, so a payment made early on the 1st in Melbourne is dated the last day of the month before. A search also finds matched transactions, labelled with their holder (`expHolderLabel`). Picking one asks for confirmation, then `expLinkInstance` releases the old holder first, guarded on `transaction_id`, so a transaction always has exactly one holder.
 
+**Jar sweeps and recurring matching** (2026-11-27):
+- Wise jar sweeps (e.g. Lita's weekly $125 to the Lita's Groceries jar) are typed `Internal Transfer` and excluded by `expIsTrackable`. That keeps them out of Unallocated, suggestions, the participant/company lists, near-matches, bulk matches and the tax package.
+- Recurring matching uses `expIsMatchable` (`expIsExpense && !expIsPayroll`), which lets internal transfers through but never payroll. It is used only in `autoMatchRecurringInstances` and `renderExpMatchList`. Between `1b29453` (29 Sep) and this change, the "Jar - Lita's Groceries" slots couldn't be matched from October onwards.
+- The matcher runs whenever the Expenses tab opens or its month changes (`refreshExpenses`), not only from "Re-check matches".
+
 ## Key conventions
 
 - Vanilla JS only, all in one file, no build step.

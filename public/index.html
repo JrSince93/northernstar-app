@@ -11761,6 +11761,14 @@ function expIsPayroll(tx){
 // The one gate every Expenses-tab transaction list goes through.
 function expIsTrackable(tx){ return expIsExpense(tx) && !expIsPayroll(tx) && !isInternalTransfer(tx); }
 
+// Recurring MATCHING only: like expIsTrackable but lets internal transfers
+// through. Lita's weekly $125 jar sweep is typed 'Internal Transfer' (1b29453)
+// yet is tracked as a recurring expense ("Jar - Lita's Groceries"), and from
+// Oct 2026 the stricter gate left its slots unmatchable. Used by
+// renderExpMatchList and autoMatchRecurringInstances and nowhere else, so jar
+// moves stay out of Unallocated, suggestions, owner lists and the tax package.
+function expIsMatchable(tx){ return expIsExpense(tx) && !expIsPayroll(tx); }
+
 // Loose label match: substring either way, else 60%+ of the label's
 // significant tokens appearing in the description.
 function expNorm(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
@@ -11919,7 +11927,7 @@ async function autoMatchRecurringInstances(){
   (S.recurringInstances||[]).forEach(function(i){ if(i.transaction_id) used[i.transaction_id]=1; });
 
   var candidates = (S.tx||[]).filter(function(t){
-    return expIsTrackable(t) && expTxInMonth(t, key) && !used[t.id];
+    return expIsMatchable(t) && expTxInMonth(t, key) && !used[t.id];
   });
 
   var matched = 0;
@@ -13466,7 +13474,7 @@ function renderExpMatchList(q){
     return (holdersAll[t.id]||[]).filter(function(i){ return i.id!==_expMatchInstanceId; });
   }
   var rows = (S.tx||[]).filter(function(t){
-    if(!expIsTrackable(t)) return false;
+    if(!expIsMatchable(t)) return false;
     if(!term){
       // Default list: unmatched only, within the instance's month ±3 days
       // (or filed under that month via expense_month).
