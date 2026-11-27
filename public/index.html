@@ -11920,14 +11920,76 @@ async function ensureRecurringInstances(){
 }
 
 // Link pending instances to a matching cash book expense for the same month.
+// ── Nearest expected date (auto-matcher only) ──────────────────────────────
+// A monthly bill paid around a month boundary often lands in the "wrong" month:
+// Wise rows carry the UTC day, so a charge on the 1st in Melbourne is dated the
+// last day of the month before, and merchants are sometimes a few days late.
+// For a single-payment monthly or interval entry with an expected day, a
+// payment belongs to the month whose expected date is closest to it, out of
+// the viewed month and the months either side (only months the entry is due).
+// Weekly and multi-payment entries, and entries with no expected day, keep the
+// strict same-month rule. A payment with expense_month set always counts only
+// for that month: an operator's move wins.
+
+// 'YYYY-MM' shifted by n months.
+function expMonthKeyAdd(key, n){
+  var p = String(key||'').split('-');
+  var d = new Date(Date.UTC(+p[0], (+p[1]-1) + n, 1));
+  return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');
+}
+// Days since epoch for a 'YYYY-MM-DD' string (UTC arithmetic), or NaN.
+function expDayNum(ymd){
+  var p = String(ymd||'').slice(0,10).split('-');
+  if(p.length!==3) return NaN;
+  return Date.UTC(+p[0], +p[1]-1, +p[2]) / 86400000;
+}
+// The entry's expected day in month `key`, capped at the month's last day.
+function expExpectedDayNum(re, key){
+  var day = parseInt(re && re.expected_day_of_month, 10);
+  var p = String(key).split('-');
+  var last = new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate();
+  return Date.UTC(+p[0], +p[1]-1, Math.min(day, last)) / 86400000;
+}
+function expUsesNearestDate(re){
+  var day = parseInt(re && re.expected_day_of_month, 10);
+  if(!(day>=1 && day<=31)) return false;
+  if(expCadenceWeekday(re) !== null) return false;              // weekly
+  var occ = parseInt(re && re.occurrences_per_month, 10);
+  if(occ > 1) return false;                                     // multi-payment
+  return true;
+}
+// Is transaction t a candidate for entry re in month `key`?
+function expNearestDateCandidate(re, t, key){
+  // An operator's move (or any expense_month) is definitive.
+  if(t.expense_month) return expTxInMonth(t, key);
+  var d = expDayNum(t.date);
+  if(isNaN(d)) return false;
+  var own = String(t.date).slice(0,7);
+  var prev = expMonthKeyAdd(key,-1), next = expMonthKeyAdd(key,1);
+  // Only payments dated in the viewed month or the months either side.
+  if(own!==key && own!==prev && own!==next) return false;
+  if(!expIntervalDue(re, key)) return false;
+  var best = Math.abs(d - expExpectedDayNum(re, key));
+  var rivals = [prev, next].filter(function(k){ return expIntervalDue(re, k); });
+  for(var i=0; i<rivals.length; i++){
+    var dist = Math.abs(d - expExpectedDayNum(re, rivals[i]));
+    if(dist < best) return false;
+    // Tie: the month the payment is dated in wins; between two others, the earlier.
+    if(dist === best && own !== key && (own === rivals[i] || rivals[i] < key)) return false;
+  }
+  return true;
+}
+
 async function autoMatchRecurringInstances(){
   if(S._recurringInstTableMissing) return 0;
   var key = expMonthKey();
   var used = {};
   (S.recurringInstances||[]).forEach(function(i){ if(i.transaction_id) used[i.transaction_id]=1; });
 
+  // Every unlinked matchable payment. Which month each one may fill is decided
+  // per entry below: strictly by month, or by nearest expected date.
   var candidates = (S.tx||[]).filter(function(t){
-    return expIsMatchable(t) && expTxInMonth(t, key) && !used[t.id];
+    return expIsMatchable(t) && !used[t.id];
   });
 
   var matched = 0;
@@ -11948,12 +12010,23 @@ async function autoMatchRecurringInstances(){
     var slots = Math.min(pending.length, expOccurrences(re, key) - claimedAlready);
     if(slots <= 0) continue;
 
+    var nearest = expUsesNearestDate(re);
     var hits = candidates.filter(function(t){
       return !used[t.id]
+        && (nearest ? expNearestDateCandidate(re, t, key) : expTxInMonth(t, key))
         && expLooseMatch(t.description, re.label)
         && expAmountMatches(t.amount_out, re.expected_amount);
-    }).sort(function(a,b){ return String(a.date).localeCompare(String(b.date)); })
-      .slice(0, slots);
+    }).sort(function(a,b){
+      // Nearest-date entries take the payment closest to the expected date
+      // first (an interval bill's not-due neighbour months can offer several);
+      // otherwise, and on a tie, the earliest.
+      if(nearest){
+        var e = expExpectedDayNum(re, key);
+        var da = Math.abs(expDayNum(expTxMonthSource(a)) - e), db = Math.abs(expDayNum(expTxMonthSource(b)) - e);
+        if(da !== db) return da - db;
+      }
+      return String(a.date).localeCompare(String(b.date));
+    }).slice(0, slots);
 
     for(var h=0; h<hits.length; h++){
       var inst = pending[h], hit = hits[h];
