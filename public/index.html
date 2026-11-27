@@ -12599,17 +12599,49 @@ function expToggleHistory(reId){
 // expIsTrackable like everywhere else on this tab.
 var _expUnallocOpen = {};   // month key -> expanded?, persists across re-renders
 
+// True when an instance's month is before its recurring expense's tracked_since
+// month. The tab never draws a card for those months, so such an instance is
+// invisible.
+function expInstanceBeforeTracking(inst, re){
+  if(!inst || !re || !re.tracked_since) return false;
+  return String(inst.month||'') < String(re.tracked_since).slice(0,7);
+}
+
 // Transaction ids currently claimed by an instance of an ACTIVE recurring
 // expense. A deactivated recurring expense's old links don't count — those
-// transactions should be free to match elsewhere.
+// transactions should be free to match elsewhere. Nor does an instance dated
+// before its expense's tracked_since: it is never shown, so a transaction it
+// held vanished from every list (the Aug 2026 PDH rent, held by a hidden July
+// instance). The row in recurring_expense_instances is untouched; linking the
+// transaction elsewhere releases it (expLinkInstance).
+//
+// Only the Expenses tab's display lists use this. The auto-matcher and the
+// back-fill keep their own sets of every linked transaction, so they never
+// link one transaction to two instances.
 function expActiveClaimedTxIds(excludeInstanceId){
-  var activeRe = {};
-  (S.recurringExpenses||[]).forEach(function(r){ activeRe[r.id] = (r.active !== false); });
+  var reById = {};
+  (S.recurringExpenses||[]).forEach(function(r){ reById[r.id] = r; });
   var claimed = {};
   (S.recurringInstances||[]).forEach(function(i){
-    if(i.transaction_id && i.id!==excludeInstanceId && activeRe[i.recurring_expense_id]) claimed[i.transaction_id]=1;
+    if(!i.transaction_id || i.id===excludeInstanceId) return;
+    var re = reById[i.recurring_expense_id];
+    if(!re || re.active === false) return;
+    if(expInstanceBeforeTracking(i, re)) return;
+    claimed[i.transaction_id]=1;
   });
   return claimed;
+}
+
+// Every instance (any recurring expense, any month) holding each transaction:
+// { txId: [instance, …] }. Used to label rows in the Match picker and to
+// release an old link when a transaction is re-linked.
+function expTxHolders(){
+  var holders = {};
+  (S.recurringInstances||[]).forEach(function(i){
+    if(!i.transaction_id) return;
+    (holders[i.transaction_id] = holders[i.transaction_id] || []).push(i);
+  });
+  return holders;
 }
 
 function expUnallocRows(){
@@ -13381,31 +13413,106 @@ function openExpMatchModal(instId){
   eid('m-exp-match').style.display='block';
 }
 
+function expEsc(s){
+  return String(s==null?'':s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+// 'YYYY-MM-DD' shifted by n days (UTC arithmetic on a plain date string).
+function expShiftDay(ymd, n){
+  var p = String(ymd).split('-');
+  var d = new Date(Date.UTC(+p[0], (+p[1])-1, +p[2] + n));
+  return d.toISOString().slice(0,10);
+}
+
+// Default Match window for an instance: its own month plus 3 days either side,
+// by real paid date. Wise rows carry the UTC day, so a payment made early on
+// the 1st in Melbourne is dated the last day of the previous month.
+var EXP_MATCH_EDGE_DAYS = 3;
+function expMatchWindow(monthKey){
+  var p = String(monthKey||'').split('-');
+  var y = +p[0], m = +p[1];
+  if(!y || !m) return null;
+  var first = monthKey + '-01';
+  var last  = new Date(Date.UTC(y, m, 0)).toISOString().slice(0,10);
+  return { from: expShiftDay(first, -EXP_MATCH_EDGE_DAYS), to: expShiftDay(last, EXP_MATCH_EDGE_DAYS) };
+}
+
+// "Sent money to PDH Trust Account · Jul 2026" for each instance holding a
+// transaction, other than the one being matched.
+function expHolderLabel(holders){
+  var reById = {};
+  (S.recurringExpenses||[]).forEach(function(r){ reById[r.id] = r; });
+  return (holders||[]).map(function(i){
+    var re = reById[i.recurring_expense_id];
+    var lbl = (re && re.label) || 'Recurring expense';
+    if(re && re.active === false) lbl += ' (inactive)';
+    else if(expInstanceBeforeTracking(i, re)) lbl += ' (before tracking start)';
+    return lbl + ' · ' + expMonthKeyLabel(i.month);
+  }).join(', ');
+}
+
 function renderExpMatchList(q){
   var host = eid('exp-match-list');
   if(!host) return;
   var term = expNorm(q);
+  var inst = (S.recurringInstances||[]).find(function(i){ return i.id===_expMatchInstanceId; });
+  var instMonth = (inst && inst.month) || expMonthKey();
+  var win = expMatchWindow(instMonth);
   var linked = expActiveClaimedTxIds(_expMatchInstanceId);
+  var holdersAll = expTxHolders();
+  function otherHolders(t){
+    return (holdersAll[t.id]||[]).filter(function(i){ return i.id!==_expMatchInstanceId; });
+  }
   var rows = (S.tx||[]).filter(function(t){
-    if(!expIsTrackable(t) || linked[t.id]) return false;
-    if(!term) return expTxInMonth(t, expMonthKey());
+    if(!expIsTrackable(t)) return false;
+    if(!term){
+      // Default list: unmatched only, within the instance's month ±3 days
+      // (or filed under that month via expense_month).
+      if(linked[t.id]) return false;
+      var d = String(t.date||'').slice(0,10);
+      var inWin = !!win && d >= win.from && d <= win.to;
+      return inWin || expTxInMonth(t, instMonth);
+    }
+    // Search: every trackable transaction, matched ones included (labelled).
     return expNorm((t.description||'')+' '+(t.reference||'')+' '+(t.date||'')).indexOf(term)!==-1;
   }).sort(function(a,b){ return String(b.date).localeCompare(String(a.date)); }).slice(0,60);
 
   host.innerHTML = rows.length
     ? rows.map(function(t){
+        var others = otherHolders(t);
+        var tag = others.length
+          ? '<div style="font-size:10px;color:var(--text3);margin-top:2px">Matched to '+expEsc(expHolderLabel(others))+'</div>'
+          : '';
         return '<div class="exp-pick-row" onclick="expLinkInstance(\''+t.id+'\')">'
-          +'<span style="font-size:12px">'+(t.date||'')+' &middot; '+(t.description||'')+'</span>'
+          +'<span style="font-size:12px">'+(t.date||'')+' &middot; '+(t.description||'')+tag+'</span>'
           +'<span style="font-size:12px;font-weight:600;color:var(--out)">'+fmt(t.amount_out)+'</span>'
           +'</div>';
       }).join('')
-    : '<div class="empty">'+(term?'No transactions match':'No unlinked expenses in '+expMonthLabel()+' — search to widen')+'</div>';
+    : '<div class="empty">'+(term?'No transactions match'
+        :'No unlinked expenses in '+expMonthKeyLabel(instMonth)+' (±'+EXP_MATCH_EDGE_DAYS+' days) — search to widen')+'</div>';
 }
 
 async function expLinkInstance(txId){
   var inst = (S.recurringInstances||[]).find(function(i){ return i.id===_expMatchInstanceId; });
   if(!inst) return;
+  // A transaction belongs to one instance. If another instance holds it (a
+  // matched row picked from search, or one held by a hidden pre-tracking
+  // instance), confirm, then release that link first so it isn't counted twice.
+  var others = (expTxHolders()[txId]||[]).filter(function(i){ return i.id!==inst.id; });
+  if(others.length && !confirm('This transaction is already matched to '+expHolderLabel(others)
+      +'.\n\nMove it to this entry? The other entry goes back to pending.')) return;
   setSync('saving');
+  for(var k=0; k<others.length; k++){
+    var o = others[k];
+    var rel = await sb2.from('recurring_expense_instances')
+      .update({ transaction_id: null, status: 'pending' })
+      .eq('id', o.id).eq('transaction_id', txId).select('id');
+    if(rel.error){ setSync('error'); showToast('Could not release the old match: '+rel.error.message,'err'); return; }
+    if(!rel.data || !rel.data.length){ setSync('error'); showToast('Could not release the old match (not permitted or already changed) — nothing linked','err'); return; }
+    o.transaction_id = null; o.status = 'pending';
+  }
   var res = await sb2.from('recurring_expense_instances')
     .update({ transaction_id: txId, status: 'paid' }).eq('id', inst.id).select();
   if(res.error){ setSync('error'); showToast('Could not link: '+res.error.message,'err'); return; }
@@ -13413,7 +13520,7 @@ async function expLinkInstance(txId){
   setSync('ok');
   closeM('m-exp-match');
   renderExpenses();
-  showToast('Linked to transaction','ok');
+  showToast(others.length ? 'Moved match to this entry' : 'Linked to transaction','ok');
 }
 
 async function expUnlinkInstance(instId){
