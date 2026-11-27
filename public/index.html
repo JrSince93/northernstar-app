@@ -2093,7 +2093,8 @@ function checkPeriodHolidays(){
             if(!scheduleBlockAppliesToEmployee(b, empId)) return;
             if(!(Array.isArray(b.days_of_week) && b.days_of_week.indexOf(dayIdx) !== -1)) return;
             if(b.shift_kind === 'sleepover') return; // paid flat, not as holiday hours
-            autoHolHrs += getScheduleBlockDurationHours(b);
+            // Same unpaid-lunch rule as the grid: a block over 5h counts 30 min less.
+            autoHolHrs += paidHrsAfterBreak(getScheduleBlockDurationHours(b));
           });
         });
       });
@@ -2467,6 +2468,12 @@ async function savePayRun(){
           active_date: cb.dataset.activeDate || null,
           active_type: cb.dataset.activeType || null
         });
+        // Unpaid lunch (block planned > 5h): hrs above is already PAID hours;
+        // keep the planned length and the break beside it, as imports do.
+        if(cb.dataset.breakMins!==undefined && (parseFloat(cb.dataset.breakMins)||0)>0){
+          rows[rows.length-1].clock_hrs = parseFloat(cb.dataset.clockHrs)||null;
+          rows[rows.length-1].unpaid_break_mins = parseFloat(cb.dataset.breakMins)||0;
+        }
       });
       if(rows.length>0) dayBreakdown=rows;
     }
@@ -6843,6 +6850,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
       var payAmt = 0;
       var lineLabel = '';
       var soData = '';
+      var paidHrs = hrs, breakMins = 0, breakData = '';
       if((b.shift_kind==='sleepover' || b.rate_mode==='flat' || b.rate_mode==='both') && (split.flatHours>0 || split.activeHours>0 || rate.flat!=null)){
         var so = computeSleepoverSplitForDate(b, emp, cur);
         payAmt = so.payAmt;
@@ -6853,18 +6861,26 @@ function buildDayGrid(empId, periodStart, periodEnd) {
         activeMins = so.activeHrs * 60;
         soData = ' data-flat-amt="'+so.flatAmt.toFixed(2)+'" data-active-hrs="'+so.activeHrs.toFixed(2)+'" data-active-rate="'+so.activeRate.toFixed(2)+'" data-active-date="'+so.activeDate+'" data-active-type="'+so.activeType+'"';
       } else {
+        // Unpaid lunch: a block planned for more than 5h pays 30 min less, at
+        // this card's day rate. data-hrs carries PAID hours; the planned length
+        // and the break ride alongside for day_breakdown and the payslip.
         var dayRate = getEmployeeDayRate(emp, cType);
-        payAmt = +(hrs * dayRate).toFixed(2);
-        lineLabel = (b.name||'Shift') + ' ' + hrs.toFixed(1) + 'h @ $' + dayRate.toFixed(2);
+        breakMins = unpaidBreakMinsFor(hrs);
+        paidHrs = paidHrsAfterBreak(hrs);
+        payAmt = +(paidHrs * dayRate).toFixed(2);
+        lineLabel = (b.name||'Shift') + ' ' + paidHrs.toFixed(1) + 'h @ $' + dayRate.toFixed(2)
+          + (breakMins ? ' ('+hrs.toFixed(1)+'h less '+breakMins+' min unpaid lunch)' : '');
+        if(breakMins) breakData = ' data-clock-hrs="'+hrs.toFixed(2)+'" data-break-mins="'+breakMins+'"';
       }
       var key = String(b.id||'') + '|' + String(dow);
       var checked = !!lastPattern[key];
       return '<label style="display:block;background:var(--bg4);border:1px solid var(--border2);border-radius:var(--r);padding:8px;margin-bottom:8px;cursor:pointer;opacity:'+(checked?'1':'0.5')+'">'
         + '<div style="display:flex;align-items:flex-start;gap:8px">'
-        + '<input type="checkbox" class="pr-day-cb" '+(checked?'checked':'')+' data-date="'+ds+'" data-dow="'+DS[dow]+'" data-dow-idx="'+dow+'" data-hrs="'+hrs.toFixed(2)+'" data-type="'+cType+'" data-kind="'+(b.shift_kind||'standard')+'" data-active-mins="'+activeMins.toFixed(0)+'" data-pay-amt="'+payAmt.toFixed(2)+'" data-line-label="'+lineLabel.replace(/"/g,'&quot;')+'" data-shift-label="'+String(b.name||'Shift').replace(/"/g,'&quot;')+'" data-block-id="'+(b.id||'')+'" data-participant-id="'+(b.participant_id||'')+'"'+soData+' onchange="prDayToggle()" style="appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:50%;border:2px solid #58a6ff;background:transparent;margin-top:2px;cursor:pointer">'
+        + '<input type="checkbox" class="pr-day-cb" '+(checked?'checked':'')+' data-date="'+ds+'" data-dow="'+DS[dow]+'" data-dow-idx="'+dow+'" data-hrs="'+paidHrs.toFixed(2)+'"'+breakData+' data-type="'+cType+'" data-kind="'+(b.shift_kind||'standard')+'" data-active-mins="'+activeMins.toFixed(0)+'" data-pay-amt="'+payAmt.toFixed(2)+'" data-line-label="'+lineLabel.replace(/"/g,'&quot;')+'" data-shift-label="'+String(b.name||'Shift').replace(/"/g,'&quot;')+'" data-block-id="'+(b.id||'')+'" data-participant-id="'+(b.participant_id||'')+'"'+soData+' onchange="prDayToggle()" style="appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:50%;border:2px solid #58a6ff;background:transparent;margin-top:2px;cursor:pointer">'
         + '<div style="flex:1">'
         + '<div style="font-size:12px;font-weight:700;color:var(--text)">'+(b.name||'Shift')+'</div>'
-        + '<div style="font-size:11px;color:var(--text3);margin-top:2px">'+(b.start_time||'')+'–'+(b.end_time||'')+' · '+hrs.toFixed(1)+'h</div>'
+        + '<div style="font-size:11px;color:var(--text3);margin-top:2px">'+(b.start_time||'')+'–'+(b.end_time||'')+' · '+hrs.toFixed(1)+'h'
+        + (breakMins ? ' <span title="Over 5h: 30 min unpaid lunch">('+paidHrs.toFixed(1)+'h paid, &minus;'+breakMins+'m lunch)</span>' : '')+'</div>'
         + '<div style="font-size:10px;color:var(--text3);margin-top:3px">'+(rateSummary.join(' · ') || 'Rate pending')+'</div>'
         + (splitSummary.length ? '<div style="font-size:10px;color:#bc8cff;margin-top:3px">'+splitSummary.join(' · ')+'</div>' : '')
         + '<div style="font-size:10px;color:var(--in);margin-top:3px;font-weight:700">$'+payAmt.toFixed(2)+'</div>'
