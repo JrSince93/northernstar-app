@@ -402,6 +402,8 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
     <div class="card"><div class="card-title">Monthly breakdown</div>
       <div class="tbl-wrap"><table><thead><tr><th>Month</th><th class="td-right">Gross wages</th><th class="td-right">PAYG</th><th class="td-right">Super</th><th class="td-right">Net wages</th></tr></thead><tbody id="tx-body"></tbody></table></div>
     </div>
+    <!-- Profit & Loss statement (admin + accountant only; filled by renderTaxPLCard) -->
+    <div class="card" id="tax-pl-card" style="display:none"></div>
   </div>
   <div class="page" id="page-reports">
     <div class="section-title" style="margin-bottom:16px">Reports</div>
@@ -2609,6 +2611,287 @@ function renderTax(){
     else html+='<tr><td>'+MONTHS[i]+'</td><td colspan="4" class="td-muted">No payroll</td></tr>';
   });
   eid('tx-body').innerHTML=html;
+  renderTaxPLCard();
+}
+
+// ───────────────────────────────────────────────────────────────────
+// PROFIT & LOSS — one calculation shared by the Reports P&L (renderPL,
+// month by month) and the Tax & BAS "Profit & Loss" statement (plGenerate).
+//
+// Cash basis, GST-inclusive: no GST is stored per transaction. Transactions
+// are placed by `date` (the Cash Book date; Wise imports keep their stored
+// UTC day, not re-dated), pay runs by paid_date || period_end. Internal
+// transfers are excluded from every operating figure. Payroll cash-book rows
+// (expIsPayroll) are excluded too, because wages come from pay_runs.
+//
+// PL_CATEGORY_MAP drives the statement's grouping. Every rule is a
+// case-insensitive substring (or RegExp) match on the description, checked
+// in this order: nonTrading, offsets, then income / expense. First match wins.
+//  - nonTrading: kept out of trading income and expenses, listed after Net
+//    Profit. `side` is 'in' (amount_in) or 'out' (amount_out).
+//  - offsets: money in that reduces an expense category (`against`) instead
+//    of counting as income. Add more income-offsets-expense rules the same way.
+//  - income / expense: category rules; anything unmatched falls into
+//    incomeDefault / expenseDefault.
+// Wages & salaries are not a rule: they always come from pay_runs.
+// ───────────────────────────────────────────────────────────────────
+var PL_WAGES_CATEGORY = 'Wages & salaries';
+var PL_CATEGORY_MAP = {
+  nonTrading: [
+    { category:'Owner contributions', side:'in',  match:['mohamed falah bashe','mohamed a omer'] },
+    { category:'Drawings',            side:'out', match:['sent money to mohamed omer','sent money to mohamed adan omer'] }
+  ],
+  offsets: [
+    { label:'Less: participant rent contributions (State Trustees)', against:'Rent (PDH)', side:'in', match:['state trustees'] }
+  ],
+  income: [
+    { category:'NDIS Revenue', match:['ndis payment'] }
+  ],
+  incomeDefault: 'Other income',
+  expense: [
+    { category:'Rent (PDH)',            match:['pdh'] },
+    { category:'Utilities',             match:['ovo energy','energyaustralia','origin energy','greater western water'] },
+    { category:'Office & coworking',    match:['startnorth','coworking','officeworks','vistaprint'] },
+    { category:'Telco',                 match:['superloop'] },
+    { category:'Insurance',             match:['biz cover','bizcover'] },
+    { category:'Compliance',            match:['ava certification','australian securities',/\basic\b/] },
+    { category:'Equipment & furniture', match:['furnitu','appliances'] }
+  ],
+  expenseDefault: 'Other expenses'
+};
+
+function plRuleMatches(rule, desc){
+  return rule.match.some(function(k){ return k instanceof RegExp ? k.test(desc) : desc.indexOf(k) !== -1; });
+}
+function plInRange(d, from, to){
+  d = String(d||'').slice(0,10);
+  return !!d && d >= from && d <= to;
+}
+
+// buildPL(fromDate, toDate) — both inclusive 'YYYY-MM-DD'.
+// Returns:
+//   rows      transactions in range (internal transfers excluded)
+//   runs      pay runs in range
+//   cash      the Reports figures: moneyIn (all amount_in), moneyOut
+//             (amount_out excluding payroll rows), payrollNet (pay-run net_pay)
+//   income / expenses / offsets / nonTrading  the statement, by category,
+//             each {total, items:[row…]} so a category can be listed or checked
+//   wages     {gross, super, total} from pay_runs
+//   totals    {income, expensesGross, offsets, expenses, net, nonTradingIn,
+//             nonTradingOut, payrollTxOut}
+function buildPL(fromDate, toDate){
+  var M = PL_CATEGORY_MAP;
+  var rows = (S.tx||[]).filter(function(r){ return plInRange(r.date, fromDate, toDate) && !isInternalTransfer(r); });
+  var runs = (S.runs||[]).filter(function(r){ return plInRange(r.paid_date || r.period_end, fromDate, toDate); });
+
+  var bucket = function(obj, key){ return obj[key] || (obj[key] = { total:0, items:[] }); };
+  var add = function(obj, key, amt, row){ var b = bucket(obj, key); b.total += amt; b.items.push(row); };
+  var income = {}, expenses = {}, offsets = {}, nonTrading = {};
+  var payrollTxOut = 0;
+
+  rows.forEach(function(r){
+    var desc = String(r.description||'').toLowerCase();
+    var amtIn = +r.amount_in || 0, amtOut = +r.amount_out || 0;
+    var payroll = expIsPayroll(r);
+    [['in', amtIn], ['out', amtOut]].forEach(function(pair){
+      var side = pair[0], amt = pair[1];
+      if(!amt) return;
+      if(side === 'out' && payroll){ payrollTxOut += amt; return; }
+      var nt = M.nonTrading.find(function(x){ return x.side === side && plRuleMatches(x, desc); });
+      if(nt){ add(nonTrading, nt.category, amt, r); return; }
+      var off = side === 'in' && M.offsets.find(function(x){ return x.side === 'in' && plRuleMatches(x, desc); });
+      if(off){ add(offsets, off.label, amt, r); return; }
+      if(side === 'in'){
+        var ic = M.income.find(function(x){ return plRuleMatches(x, desc); });
+        add(income, ic ? ic.category : M.incomeDefault, amt, r);
+      } else {
+        var ec = M.expense.find(function(x){ return plRuleMatches(x, desc); });
+        add(expenses, ec ? ec.category : M.expenseDefault, amt, r);
+      }
+    });
+  });
+
+  var wages = {
+    gross: runs.reduce(function(s,r){ return s + (+r.gross_pay||0); }, 0),
+    super: runs.reduce(function(s,r){ return s + (+r.super_amount||0); }, 0)
+  };
+  wages.total = wages.gross + wages.super;
+  if(wages.total || runs.length) { var wb = bucket(expenses, PL_WAGES_CATEGORY); wb.total = wages.total; wb.items = runs.slice(); }
+
+  var sum = function(obj){ return Object.keys(obj).reduce(function(s,k){ return s + obj[k].total; }, 0); };
+  var sumSide = function(side){ return M.nonTrading.filter(function(x){ return x.side === side; })
+    .reduce(function(s,x){ return s + (nonTrading[x.category] ? nonTrading[x.category].total : 0); }, 0); };
+  var totals = {
+    income: sum(income),
+    expensesGross: sum(expenses),
+    offsets: sum(offsets),
+    nonTradingIn: sumSide('in'),
+    nonTradingOut: sumSide('out'),
+    payrollTxOut: payrollTxOut
+  };
+  totals.expenses = totals.expensesGross - totals.offsets;
+  totals.net = totals.income - totals.expenses;
+
+  return {
+    from: fromDate, to: toDate, rows: rows, runs: runs,
+    cash: {
+      moneyIn: rows.reduce(function(s,r){ return s + (+r.amount_in||0); }, 0),
+      moneyOut: rows.filter(function(r){ return !expIsPayroll(r); }).reduce(function(s,r){ return s + (+r.amount_out||0); }, 0),
+      payrollNet: runs.reduce(function(s,r){ return s + (+r.net_pay||0); }, 0)
+    },
+    income: income, expenses: expenses, offsets: offsets, nonTrading: nonTrading,
+    wages: wages, totals: totals
+  };
+}
+
+// Today and the start of its Australian FY, both in Melbourne time.
+function plMelbToday(){
+  try {
+    var p = {};
+    new Intl.DateTimeFormat('en-AU', { timeZone:'Australia/Melbourne', year:'numeric', month:'2-digit', day:'2-digit' })
+      .formatToParts(new Date()).forEach(function(x){ p[x.type] = x.value; });
+    if(p.year && p.month && p.day) return p.year + '-' + p.month + '-' + p.day;
+  } catch(e) {}
+  return tod();
+}
+function plFYStart(iso){
+  var y = +iso.slice(0,4), m = +iso.slice(5,7);
+  return (m >= 7 ? y : y - 1) + '-07-01';
+}
+function plDMY(iso){ var p = String(iso||'').split('-'); return p.length === 3 ? p[2]+'/'+p[1]+'/'+p[0] : iso; }
+// fmt() drops the sign; a P&L shows negatives in brackets (red on screen).
+function plAmt(n, red){
+  var v = Math.round((+n||0) * 100) / 100;
+  if(v >= 0) return fmt(v);
+  return red ? '<span style="color:var(--out)">('+fmt(v)+')</span>' : '('+fmt(v)+')';
+}
+// Admin and accountant only: an office_manager's S.runs is missing the
+// payroll-restricted employees' runs, so its wages would be understated.
+function plCanView(){ return S.role === 'admin' || S.role === 'accountant'; }
+
+// Ordered statement lines, shared by the screen and the print view.
+function plStatementLines(pl){
+  var M = PL_CATEGORY_MAP, lines = [];
+  var cats = function(rules, def, obj){
+    var names = rules.map(function(x){ return x.category; }).concat([def]);
+    Object.keys(obj).forEach(function(k){ if(names.indexOf(k) === -1) names.push(k); });
+    return names.filter(function(k){ return obj[k] && Math.abs(obj[k].total) >= 0.005; });
+  };
+  lines.push({ kind:'head', label:'Income' });
+  cats(M.income, M.incomeDefault, pl.income).forEach(function(k){ lines.push({ kind:'line', label:k, amt:pl.income[k].total }); });
+  lines.push({ kind:'sub', label:'Total income', amt:pl.totals.income });
+
+  lines.push({ kind:'head', label:'Expenses' });
+  var expRules = [{ category:PL_WAGES_CATEGORY }].concat(M.expense);
+  cats(expRules, M.expenseDefault, pl.expenses).forEach(function(k){
+    var offs = M.offsets.filter(function(o){ return o.against === k && pl.offsets[o.label]; });
+    if(k === PL_WAGES_CATEGORY){
+      lines.push({ kind:'line', label:k, amt:pl.expenses[k].total,
+        note:'Gross ' + fmt(pl.wages.gross) + ' + super ' + fmt(pl.wages.super) });
+      return;
+    }
+    if(!offs.length){ lines.push({ kind:'line', label:k, amt:pl.expenses[k].total }); return; }
+    var net = pl.expenses[k].total;
+    lines.push({ kind:'line', label:k + ' — gross', amt:pl.expenses[k].total });
+    offs.forEach(function(o){ net -= pl.offsets[o.label].total; lines.push({ kind:'offset', label:o.label, amt:-pl.offsets[o.label].total }); });
+    lines.push({ kind:'netline', label:'Net ' + k.replace(/\s*\(.*\)$/, '').toLowerCase(), amt:net });
+  });
+  // An offset whose expense category had no spending in the period still shows.
+  M.offsets.forEach(function(o){
+    if(pl.offsets[o.label] && !pl.expenses[o.against]) lines.push({ kind:'offset', label:o.label, amt:-pl.offsets[o.label].total });
+  });
+  lines.push({ kind:'sub', label:'Total expenses', amt:pl.totals.expenses });
+  lines.push({ kind:'net', label:pl.totals.net >= 0 ? 'Net Profit' : 'Net Loss', amt:pl.totals.net });
+
+  var nt = M.nonTrading.filter(function(x){ return pl.nonTrading[x.category]; });
+  if(nt.length){
+    lines.push({ kind:'head', label:'Non-trading (not included in Net Profit)' });
+    nt.forEach(function(x){
+      var t = pl.nonTrading[x.category].total;
+      lines.push({ kind:'line', label:x.category, amt:x.side === 'out' ? -t : t });
+    });
+  }
+  return lines;
+}
+
+var _plLast = null;
+
+function renderTaxPLCard(){
+  var card = eid('tax-pl-card');
+  if(!card) return;
+  if(!plCanView()){ card.style.display = 'none'; card.innerHTML = ''; _plLast = null; return; }
+  card.style.display = '';
+  var today = plMelbToday();
+  if(!eid('tax-pl-from')){
+    card.innerHTML = '<div class="card-title">Profit &amp; Loss</div>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:14px">'
+      + '<div><label for="tax-pl-from" style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">From</label>'
+      + '<input type="date" id="tax-pl-from" value="' + plFYStart(today) + '" style="width:auto"></div>'
+      + '<div><label for="tax-pl-to" style="display:block;font-size:11px;color:var(--text3);margin-bottom:4px">To</label>'
+      + '<input type="date" id="tax-pl-to" value="' + today + '" style="width:auto"></div>'
+      + '<button class="btn btn-sm" onclick="plGenerate()">Generate P&amp;L</button>'
+      + '<button class="btn btn-outline btn-sm" onclick="plPrint()">Print / Save PDF</button>'
+      + '</div>'
+      + '<div id="tax-pl-out"><div class="empty">Choose a date range and press Generate P&amp;L.</div></div>';
+  }
+}
+
+function plGenerate(){
+  if(!plCanView()){ showToast('Profit & Loss is available to admin and accountant only', 'err'); return null; }
+  var today = plMelbToday();
+  var from = (eid('tax-pl-from') || {}).value || plFYStart(today);
+  var to = (eid('tax-pl-to') || {}).value || today;
+  if(to < from){ showToast('To date must be on or after the From date', 'err'); return null; }
+  var pl = buildPL(from, to);
+  _plLast = pl;
+  var rowsHtml = plStatementLines(pl).map(function(l){
+    if(l.kind === 'head') return '<tr><td colspan="2" style="padding-top:14px;font-weight:700;color:var(--text2);text-transform:uppercase;font-size:11px;letter-spacing:.05em">' + l.label + '</td></tr>';
+    var pad = (l.kind === 'offset' || l.kind === 'netline') ? 'padding-left:28px' : 'padding-left:14px';
+    if(l.kind === 'sub') return '<tr><td style="font-weight:700;border-top:1px solid var(--border)">' + l.label + '</td><td class="td-right" style="font-weight:700;border-top:1px solid var(--border)">' + plAmt(l.amt, true) + '</td></tr>';
+    if(l.kind === 'net'){
+      var c = l.amt >= 0 ? 'var(--in)' : 'var(--out)';
+      return '<tr><td style="font-weight:800;font-size:14px;border-top:2px solid var(--border)">' + l.label + '</td><td class="td-right" style="font-weight:800;font-size:14px;color:' + c + ';border-top:2px solid var(--border)">' + plAmt(l.amt, true) + '</td></tr>';
+    }
+    return '<tr><td style="' + pad + (l.kind === 'netline' ? ';font-weight:600' : '') + '">' + l.label
+      + (l.note ? '<div style="font-size:11px;color:var(--text3)">' + l.note + '</div>' : '')
+      + '</td><td class="td-right"' + (l.kind === 'netline' ? ' style="font-weight:600"' : '') + '>' + plAmt(l.amt, true) + '</td></tr>';
+  }).join('');
+  eid('tax-pl-out').innerHTML = '<div style="font-size:12px;color:var(--text3);margin-bottom:6px">' + plDMY(pl.from) + ' – ' + plDMY(pl.to) + ' · Cash basis, GST-inclusive amounts</div>'
+    + '<div class="tbl-wrap"><table><tbody>' + rowsHtml + '</tbody></table></div>';
+  return pl;
+}
+
+function plPrint(){
+  var pl = plGenerate();
+  if(!pl) return;
+  var navy = '#0B2545', teal = '#13829B', gold = '#C9A227';
+  var cell = 'padding:5px 10px;font-size:9.5pt;border-bottom:1px solid #e6e9ef';
+  var body = plStatementLines(pl).map(function(l){
+    var amt = plAmt(l.amt, false);
+    if(l.kind === 'head') return '<tr><td colspan="2" style="padding:10px 10px 5px;font-size:9pt;font-weight:700;color:#fff;background:' + teal + ';text-transform:uppercase;letter-spacing:.05em">' + l.label + '</td></tr>';
+    if(l.kind === 'sub') return '<tr><td style="' + cell + ';font-weight:700;border-top:1.5px solid ' + navy + '">' + l.label + '</td><td style="' + cell + ';font-weight:700;text-align:right;border-top:1.5px solid ' + navy + '">' + amt + '</td></tr>';
+    if(l.kind === 'net') return '<tr><td style="padding:9px 10px;font-size:12pt;font-weight:700;color:#fff;background:' + navy + ';border-bottom:3px solid ' + gold + '">' + l.label + '</td><td style="padding:9px 10px;font-size:12pt;font-weight:700;color:' + (l.amt < 0 ? '#ffb4a8' : '#fff') + ';background:' + navy + ';text-align:right;border-bottom:3px solid ' + gold + '">' + amt + '</td></tr>';
+    var ind = (l.kind === 'offset' || l.kind === 'netline') ? 'padding-left:30px' : 'padding-left:18px';
+    var w = l.kind === 'netline' ? ';font-weight:700' : '';
+    var red = l.amt < 0 ? ';color:#b42318' : '';
+    return '<tr><td style="' + cell + ';' + ind + w + '">' + l.label + (l.note ? '<div style="font-size:8pt;color:#666">' + l.note + '</div>' : '') + '</td><td style="' + cell + ';text-align:right' + w + red + '">' + amt + '</td></tr>';
+  }).join('');
+  var period = plDMY(pl.from) + ' – ' + plDMY(pl.to);
+  var h = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Profit_and_Loss_' + pl.from + '_' + pl.to + '</title>'
+    + '<style>body{font-family:Helvetica,Arial,sans-serif;margin:0;padding:0;background:#fff;color:#1a1a1a;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}'
+    + '.page{max-width:760px;margin:0 auto;padding:24px}@media print{.page{padding:0}@page{size:A4;margin:14mm 14mm}}table{border-collapse:collapse;width:100%}tr{page-break-inside:avoid}*{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}</style></head><body><div class="page">'
+    + '<div style="background:' + navy + ';color:#fff;padding:12px 20px;border-radius:4px 4px 0 0;border-bottom:3px solid ' + gold + '">'
+    + '<div style="font-size:18pt;font-weight:700;letter-spacing:.5px">Profit &amp; Loss Statement</div>'
+    + '<div style="font-size:10pt;margin-top:3px;color:#dfe7f1">' + period + '</div></div>'
+    + '<div style="padding:10px 20px;border:1px solid #e0e0e0;border-top:none;margin-bottom:14px">'
+    + '<div style="font-size:11pt;font-weight:700;color:' + navy + '">Falaax Group Pty Ltd t/a Northern Star Support Services</div>'
+    + '<div style="font-size:8.5pt;color:#666;line-height:1.5">ABN 22 671 393 070<br>12 Dimboola Rd, Broadmeadows VIC 3064</div></div>'
+    + '<table><tbody>' + body + '</tbody></table>'
+    + '<div style="margin-top:14px;font-size:8pt;color:#666;border-top:1px solid #e0e0e0;padding-top:6px">Cash basis, GST-inclusive amounts. Wages &amp; salaries are gross pay plus superannuation from pay runs, dated by paid date (or period end). Generated ' + plDMY(plMelbToday()) + '.</div>'
+    + '</div></body></html>';
+  var w = window.open('', '_blank');
+  if(!w){ showToast('Popup blocked — allow popups for this site', 'err'); return; }
+  w.document.write(h); w.document.close(); w.focus(); setTimeout(function(){ w.print(); }, 500);
 }
 
 function renderPL(){
@@ -2623,12 +2906,11 @@ function renderPL(){
   if(eid('pl-title')) eid('pl-title').textContent = 'Profit & Loss ' + plYear;
   var html='';
   MONTHS.forEach(function(m,i){
-    // Same year guard as renderCB: other years' rows must not add into this year.
-    var txR=S.tx.filter(function(r){return r.month===m&&String(r.date||'').slice(0,4)===String(plYear)&&!isInternalTransfer(r);});
-    var inc=txR.reduce(function(s,r){return s+(+r.amount_in||0);},0);
-    var exp=txR.filter(function(r){return!(r.description||'').includes('Payroll');}).reduce(function(s,r){return s+(+r.amount_out||0);},0);
-    var pr=S.runs.filter(function(r){return(r.paid_date||r.period_end||'').startsWith(plYear+'-'+String(i+1).padStart(2,'0'));});
-    var pay=pr.reduce(function(s,r){return s+(+r.net_pay||0);},0);
+    // One buildPL call per calendar month of the selected year.
+    var mm=String(i+1).padStart(2,'0');
+    var last=String(new Date(plYear, i+1, 0).getDate()).padStart(2,'0');
+    var c=buildPL(plYear+'-'+mm+'-01', plYear+'-'+mm+'-'+last).cash;
+    var inc=c.moneyIn, exp=c.moneyOut, pay=c.payrollNet;
     var net=inc-exp-pay;
     if(!inc&&!exp&&!pay){html+='<tr><td>'+m+'</td><td colspan="4" class="td-muted">No data</td></tr>';return;}
     var nc=net>=0?'var(--in)':'var(--out)';
