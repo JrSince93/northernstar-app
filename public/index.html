@@ -7276,7 +7276,7 @@ var RATE_CARDS = {
     { day_type:'travel_km',      code:'01_799_0138_1_1', desc:'Provider Travel – Non-labour ({km}km)',           rate:1.00 }
   ],
   employment: [
-    { day_type:'any_day',   code:'10_016_0102_5_3', desc:'Finding and Keeping a Job',          rate:83.87 },
+    { day_type:'any_day',   code:'10_016_0102_5_3', desc:'Employment Assistance',              rate:83.87 },
     { day_type:'travel_km', code:'10_799_0102_5_3', desc:'Provider Travel – Non-labour ({km}km)', rate:0.99 }
   ],
   community: [
@@ -8037,7 +8037,9 @@ function ndisInvApplyBudgetLineDefaults() {
       +'<div class="field"><label style="color:var(--purple)">Hours per day — 0125 Community</label><input type="number" id="ii-hrs-0125" value="0" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs-0125\')">'+iiDaysSelectorHtml('ii-hrs-0125')+'</div>'
       +'</div>';
   } else if(card==='employment') {
-    sec = '<div class="field"><label>Total hours (period)</label><input type="number" id="ii-hrs" value="0" min="0" step="0.5"></div>';
+    // Same ii-hrs day selector + per-date overrides as the plain card, but
+    // one flat any_day rate every day (no day-type switching).
+    sec = '<div class="field"><label>Hours per day</label><input type="number" id="ii-hrs" value="0" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs\')">'+iiDaysSelectorHtml('ii-hrs')+'</div>';
   } else {
     sec = '<div class="field"><label>Hours per day</label><input type="number" id="ii-hrs" value="8" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs\')">'+iiDaysSelectorHtml('ii-hrs')+'</div>';
   }
@@ -8172,21 +8174,23 @@ function _buildInvLines(bl, periodStart, periodEnd, travelKm, travelMin, opts) {
       }
     }
   } else if(card==='employment') {
+    // One line per date at the flat any_day rate, public holidays included.
+    // Day filter + per-date overrides follow the plain card's rules. No travel
+    // labour line: only travel km is billed on this card.
     var empHrs = parseFloat((eid('ii-hrs')||{value:'0'}).value)||0;
-    if(empHrs>0){
-      var empRi = blRate(bl,'any_day');
-      if(empRi) lines.push({ date:svcRangeStr, day:'—', desc:empRi.desc+' — period total', code:empRi.code, qty:empHrs, rate:empRi.rate, amt:+(empHrs*empRi.rate).toFixed(2) });
-    }
+    var empRestrict = opts && opts.dayRestrictions ? opts.dayRestrictions['ii-hrs'] : null;
+    var empOvr = opts && opts.dateOverrides ? opts.dateOverrides['ii-hrs'] : null;
+    var empRi = blRate(bl,'any_day');
     var cur5=new Date(parseInt(ps[0]),parseInt(ps[1])-1,parseInt(ps[2]));
     while(cur5<=end4){
       var ds5=fmtDate(cur5); var dow5=cur5.getDay(); var isHol5=!!VIC_HOLIDAYS[ds5];
+      var ds5Str=String(cur5.getDate()).padStart(2,'0')+'/'+String(cur5.getMonth()+1).padStart(2,'0')+'/'+cur5.getFullYear();
+      var hasOvr5 = !!empOvr && empOvr[ds5]!==undefined;
+      var hrs5 = hasOvr5 ? empOvr[ds5] : empHrs;
+      if(empRi && hrs5>0 && (hasOvr5 || !empRestrict || empRestrict.indexOf(dow5)!==-1)){
+        lines.push({ date:ds5Str, day:DNShort[dow5], desc:empRi.desc+(isHol5?' ('+VIC_HOLIDAYS[ds5]+')':''), code:empRi.code, qty:hrs5, rate:empRi.rate, amt:+(hrs5*empRi.rate).toFixed(2) });
+      }
       if(travelDays.indexOf(dow5)!==-1){
-        var ds5Str=String(cur5.getDate()).padStart(2,'0')+'/'+String(cur5.getMonth()+1).padStart(2,'0')+'/'+cur5.getFullYear();
-        if(travelMin>0){
-          var lh5=+(travelMin/60).toFixed(2);
-          var lr5=blRate(bl,isHol5?'public_holiday':dow5===6?'saturday':dow5===0?'sunday':'any_day')||blRate(bl,'any_day');
-          if(lr5) lines.push({ date:ds5Str, day:DNShort[dow5], desc:'Provider Travel – Labour ('+travelMin+' min)', code:lr5.code, qty:lh5, rate:lr5.rate, amt:+(lh5*lr5.rate).toFixed(2) });
-        }
         if(travelKm>0){
           var kr5=blRate(bl,'travel_km');
           if(kr5) lines.push({ date:ds5Str, day:DNShort[dow5], desc:kr5.desc.replace('{km}',travelKm), code:kr5.code, qty:travelKm, rate:kr5.rate, amt:+(travelKm*kr5.rate).toFixed(2) });
