@@ -7766,17 +7766,37 @@ function ndisInvLoadBudgetLines() {
   var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
   var bls = (pt && pt.budget_lines)||[];
   var active = bls.filter(function(bl){ return bl.active!==false; });
-  eid('ndis-inv-bl').innerHTML = active.length
-    ? active.map(function(bl,i){
-        var lbl = BL_CARD_LABELS[bl.rate_card||'core']||'';
-        // Dedupe when the card label already starts with the line's name
-        // (e.g. line "CORE-CP/ASC" + card "Core-CP/ASC (0125/0107)") so the
-        // option doesn't read doubled-up.
-        var txt = (bl.name && lbl.toLowerCase().indexOf(bl.name.toLowerCase())===0)
-          ? lbl : bl.name+' ('+lbl+')';
-        return '<option value="'+i+'">'+txt+'</option>';
-      }).join('')
-    : '<option value="">No budget lines — add one on the participant card</option>';
+  // An employment line that a plan-managed core_combined line can combine
+  // with is reached through that line's "Include Employment (0102)" tick box,
+  // so it is left out of the dropdown. Option values stay the line's index in
+  // `active`: every reader does active[parseInt(value)].
+  var hideIds = {};
+  active.forEach(function(bl){
+    if(bl.rate_card==='core_combined' && bl.management==='plan')
+      ndisInvCombinableLines(pt, bl).forEach(function(x){ hideIds[x.id] = true; });
+  });
+  var opts = active.map(function(bl,i){
+    if(bl.rate_card==='employment' && hideIds[bl.id]) return '';
+    var mgmt = bl.management==='plan' ? 'Plan-managed' : bl.management==='self' ? 'Self-managed' : 'Agency-managed';
+    var txt;
+    if(bl.rate_card==='core_combined' && ndisInvCombinableLines(pt, bl).length){
+      txt = 'Core-CP/ASC/EMP (0107/0125/0102)';
+    } else {
+      var lbl = BL_CARD_LABELS[bl.rate_card||'core']||'';
+      // Dedupe when the card label already starts with the line's name
+      // (e.g. line "CORE-CP/ASC" + card "Core-CP/ASC (0125/0107)") so the
+      // option doesn't read doubled-up.
+      // Likewise when the name already carries the card's codes
+      // (e.g. "Employment Assistance (0102)" + card "Employment (0102)").
+      var codes = (lbl.match(/\([0-9\/]+\)/)||[])[0];
+      txt = (bl.name && lbl.toLowerCase().indexOf(bl.name.toLowerCase())===0) ? lbl
+        : (bl.name && codes && bl.name.indexOf(codes)!==-1) ? bl.name
+        : bl.name+' ('+lbl+')';
+    }
+    return '<option value="'+i+'">'+txt+' — '+mgmt+'</option>';
+  }).join('');
+  eid('ndis-inv-bl').innerHTML = opts
+    || '<option value="">No budget lines — add one on the participant card</option>';
   // Populate sleepover section from participant schedule blocks
   ndisInvPopulateSleepover(pt);
   ndisInvApplyBudgetLineDefaults();
