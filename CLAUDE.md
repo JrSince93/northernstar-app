@@ -269,6 +269,25 @@ The database, not each code path, stops duplicates. Added 2026-11-14 (`migration
 
 Single **Generate** button in `#m-ndis-inv` opens an inline choice (`#ndis-inv-gen-choice`): **PDF** (`genNDISInvoice`, ~line 6505), **CSV** (`genMyPlaceCSV`, ~line 6640), or **Both**. Line items build per budget line/rate card; sleepovers emit with qty = number of shifts. Note: per-line rounding in the PDF can differ by cents from NDIA's raw CSV maths — NDIA pays from the CSV figures.
 
+## Combined plan-manager invoice (Core-CP/ASC + Employment)
+
+Added 2026-12-11 for Lita. When the invoice tab's selected line is `core_combined`, an "Include Employment (0102)" option lists the participant's other active, plan-managed `employment` lines (`ndisInvCombinableLines`). Ticked, `ndisInvAddCombinedLines` appends that line's rows to the same invoice:
+- **Same invoice otherwise.** Same `INV-CF-YYYYMMDD` ref, layout, header and Bill to, with one grand total and no subtotals.
+- **One divider.** The rows sit under an "Employment Assistance (0102)" divider, placed before "Provider Travel".
+- **Hours.** The rows come from the employment card's own builder: `ii-hrs` hours per day, day selector and per-date overrides, at the flat `10_016_0102_5_3` rate.
+- **No Employment travel.** Travel and sleepovers are off, because Core-CP/ASC travel already covers the trip.
+- **PDF and CSV.** Both use it. The PDF is what goes to My Plan Manager.
+- **Core hours required.** With Employment ticked and no 0107/0125 hours in the period (day filters and per-date overrides applied), Generate is blocked by `ndisInvCombinedHasNoCore` with "No Core hours — untick Employment and generate a separate Employment invoice instead." Otherwise the invoice would be Employment-only under an `INV-CF-` ref, and its payment would credit CORE-CP/ASC.
+- **Nothing ticked.** The lines array is returned untouched, and a Node test confirms a Core-only invoice is byte-identical to before.
+
+**Double-billing guard.** `ndisInvDoubleBillOk` runs once per Generate click and asks for confirmation in two cases:
+- a combined invoice overlaps an existing `INV-EMP-` invoice, or a combined `INV-CF-` from this session;
+- a separate Employment invoice overlaps any `INV-CF-` invoice for a participant with a `core_combined` line.
+
+It reads the ledger, persisted pending invoices and this session's generations.
+
+**Payment split not built.** A combined invoice's payment credits CORE-CP/ASC (its `budget_line_id`) in full. See Pending work 16. Each line's share is kept only in session memory (`S._combinedInvoices`).
+
 ## Invoice ledger entries
 
 How an `invoice_ledger` row gets made, rebuilt 2026-11-18 after INV-CF-20261108's row was saved and then deleted 21 seconds later by removing a different file.
@@ -458,3 +477,4 @@ Two things follow from it:
     - (e) **Live role check.** Sign in as an office_manager and confirm it can't list or download a restricted employee's payslip. Then sign in as the accountant and confirm it can download but the save path refuses it.
 14. **Invoice double-fire.** `confirmWisePayment()` and `manualMarkPaid()` (invoice ledger, not payroll) are known to run twice on a double-click. Not yet investigated.
 15. **Real Wise transfer status for payroll — to propose, not approved.** Read each payout's actual state from Wise `v1/transfers` (needs `v1/transfers` added to `wise.js`'s allow-list) so a run becomes `delivered`/`paid` only once Wise reports the transfer sent, not when the balance is debited. Related, same path: `getWiseStatusForPayRun` matches on amount and date only (its name check never excludes) and claims nothing, so two workers with equal net pay can both match one debit; and the paid write in `syncPayRunWiseStatuses` has no `.eq('status','processed')` guard. Status logic was deliberately left unchanged on 2026-11-15.
+16. **Combined invoice payment split — blocked on 18 Nov ledger work.** Store each budget line's share of a combined Core-CP/ASC + Employment invoice on the pending entry and on `invoice_ledger` (new `line_splits jsonb` column; a missing column must fail the save, not be dropped by `insertTolerant`). Then split the receipt in `collectNDISReceiptsForParticipant`, pro rata when the payment is within $1 of the total, else one flagged receipt that goes to Unattributed. Comments mark both places in index.html.

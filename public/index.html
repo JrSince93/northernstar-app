@@ -3068,6 +3068,10 @@ function collectNDISReceiptsForParticipant(pt) {
     var amt = +inv.payment_amount || +inv.amount || 0;
     if(amt <= 0) return;
     var ref = (inv.invoice_ref||'').trim();
+    // COMBINED INVOICE SPLIT GOES HERE (blocked on the 18 Nov ledger work):
+    // a row carrying line_splits becomes one receipt per budget line. See
+    // ndisInvAddCombinedLines. Until then a combined Core-CP/ASC + Employment
+    // invoice credits its single budget_line_id (CORE-CP/ASC) in full.
     var entry = {
       date: date,
       amount: amt,
@@ -7748,6 +7752,11 @@ function toggleInvGenChoice(force){
 
 function invGenerate(kind){
   toggleInvGenChoice(false);
+  if(ndisInvCombinedHasNoCore()){
+    showToast('No Core hours — untick Employment and generate a separate Employment invoice instead.','err');
+    return;
+  }
+  if(!ndisInvDoubleBillOk()) return;
   if(kind==='pdf'||kind==='both') genNDISInvoice();
   if(kind==='csv'||kind==='both') genMyPlaceCSV();
 }
@@ -8036,6 +8045,7 @@ function ndisInvApplyBudgetLineDefaults() {
       +'<div class="field"><label style="color:var(--blue)">Hours per day — 0107 Daily Life</label><input type="number" id="ii-hrs-0107" value="8" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs-0107\')">'+iiDaysSelectorHtml('ii-hrs-0107')+'</div>'
       +'<div class="field"><label style="color:var(--purple)">Hours per day — 0125 Community</label><input type="number" id="ii-hrs-0125" value="0" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs-0125\')">'+iiDaysSelectorHtml('ii-hrs-0125')+'</div>'
       +'</div>';
+    sec += ndisInvCombineSectionHtml(pt, bl);
   } else if(card==='employment') {
     // Same ii-hrs day selector + per-date overrides as the plain card, but
     // one flat any_day rate every day (no day-type switching).
@@ -8269,6 +8279,130 @@ function _buildInvLines(bl, periodStart, periodEnd, travelKm, travelMin, opts) {
   return lines;
 }
 
+// ── Combined plan-manager invoice (Core-CP/ASC + Employment) ────────────────
+// A core_combined line can carry the participant's plan-managed Employment
+// (0102) line on the same invoice: same INV-CF- ref, layout and Bill to, one
+// grand total. The Employment rows come from the employment card's own
+// builder (ii-hrs hours per day, day selector, per-date overrides) with
+// travel and sleepovers off: the Core-CP/ASC travel already covers the trip.
+// Nothing ticked = the lines array is returned untouched.
+function ndisInvCombinableLines(pt, bl){
+  if(!pt || !bl || bl.rate_card!=='core_combined') return [];
+  return (pt.budget_lines||[]).filter(function(x){
+    return x!==bl && x.id!==bl.id && x.active!==false && x.rate_card==='employment' && x.management==='plan';
+  });
+}
+function ndisInvCombineSectionHtml(pt, bl){
+  var combo = ndisInvCombinableLines(pt, bl);
+  if(!combo.length) return '';
+  var opts = combo.map(function(x){ return '<option value="'+x.id+'">'+(x.name||'Employment')+'</option>'; }).join('');
+  return '<div class="field" style="margin-top:8px;border-top:1px solid var(--border2);padding-top:8px">'
+    +'<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px">'
+      +'<input type="checkbox" id="ii-incl-emp" class="cb-circle" style="width:16px;height:16px" '
+      +'onchange="eid(\'ii-emp-sec\').style.display=this.checked?\'block\':\'none\';iiOvrRender(\'ii-hrs\')"> Include Employment (0102) on this invoice</label>'
+    +'<select id="ii-incl-emp-bl" style="margin-top:5px'+(combo.length>1?'':';display:none')+'">'+opts+'</select>'
+    +'<div id="ii-emp-sec" style="display:none;margin-top:6px">'
+      +'<label style="color:var(--gold)">Hours per day — 0102 Employment</label>'
+      +'<input type="number" id="ii-hrs" value="0" min="0" step="0.5" oninput="iiOvrRender(\'ii-hrs\')">'+iiDaysSelectorHtml('ii-hrs')
+    +'</div></div>';
+}
+function ndisInvIncludedLine(pt, bl){
+  var cb = eid('ii-incl-emp');
+  if(!cb || !cb.checked) return null;
+  var id = (eid('ii-incl-emp-bl')||{value:''}).value;
+  return ndisInvCombinableLines(pt, bl).find(function(x){ return x.id===id; }) || null;
+}
+function ndisInvAddCombinedLines(pt, bl, lines, periodStart, periodEnd, opts){
+  var emp = ndisInvIncludedLine(pt, bl);
+  if(!emp) return lines;
+  var empOpts = {
+    dayRestrictions: { 'ii-hrs': opts && opts.dayRestrictions ? opts.dayRestrictions['ii-hrs'] : null },
+    dateOverrides:   { 'ii-hrs': opts && opts.dateOverrides   ? opts.dateOverrides['ii-hrs']   : null }
+  };
+  var empLines = _buildInvLines(emp, periodStart, periodEnd, 0, 0, empOpts);
+  if(!empLines.length) return lines;
+  var svcRange = periodStart.split('-').reverse().join('/')+'–'+periodEnd.split('-').reverse().join('/');
+  var block = [{ header:true, date:svcRange, day:'', desc:'Employment Assistance (0102)', code:'', qty:0, rate:0, amt:0 }].concat(empLines);
+  var at = lines.findIndex(function(l){ return l.header && l.desc==='Provider Travel'; });
+  if(at===-1) at = lines.length;
+  var ptKey = (pt.id||'')+'|'+buildInvoiceRef(bl.rate_card, periodEnd);
+  if(!S._combinedInvoices) S._combinedInvoices = {};
+  // PAYMENT SPLIT — not built yet, blocked on the 18 Nov ledger work. For now
+  // the invoice carries only bl.id, so its payment credits CORE-CP/ASC in
+  // full. The plan: store each line's share ({budget_line_id, amount} per
+  // line, from these two subtotals) on the pending entry and invoice_ledger
+  // (new line_splits column), then split the receipt in
+  // collectNDISReceiptsForParticipant: pro rata when the payment is within $1
+  // of the total, otherwise one flagged receipt that goes to Unattributed.
+  S._combinedInvoices[ptKey] = {
+    lines: [ { budget_line_id: bl.id,  amount: +lines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2) },
+             { budget_line_id: emp.id, amount: +empLines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2) } ],
+    period_start: periodStart, period_end: periodEnd
+  };
+  return lines.slice(0,at).concat(block, lines.slice(at));
+}
+
+// A combined invoice must carry Core hours: with Employment ticked and no
+// 0107/0125 hours in the period (standard hours, day filters and per-date
+// overrides all applied), Generate is blocked — that would be an
+// Employment-only invoice under an INV-CF- ref, crediting CORE-CP/ASC.
+// Travel and sleepovers are ignored: only support-hour rows count.
+function ndisInvCombinedHasNoCore(){
+  var pt = (S.participants||[]).find(function(p){ return p.id===eid('ndis-inv-pt').value; });
+  var active = pt ? (pt.budget_lines||[]).filter(function(x){ return x.active!==false; }) : [];
+  var bl = active[parseInt(eid('ndis-inv-bl').value)];
+  if(!pt || !bl || !ndisInvIncludedLine(pt, bl)) return false;
+  var ps = eid('ndis-inv-start').value, pe = eid('ndis-inv-end').value;
+  if(!ps || !pe) return false; // the generators report a missing period themselves
+  var coreRows = _buildInvLines(bl, ps, pe, 0, 0, {
+    dayRestrictions: { 'ii-hrs-0107': getRestrictedDaysFor('ii-hrs-0107'), 'ii-hrs-0125': getRestrictedDaysFor('ii-hrs-0125') },
+    dateOverrides:   { 'ii-hrs-0107': getDateOverridesFor('ii-hrs-0107'),   'ii-hrs-0125': getDateOverridesFor('ii-hrs-0125') }
+  });
+  return !coreRows.some(function(l){ return !l.header && l.qty>0; });
+}
+
+// Double-billing guard, run once per Generate click. Warns when Employment
+// would be billed twice for an overlapping period: a combined invoice while a
+// separate INV-EMP- exists, or a separate Employment invoice while an INV-CF-
+// (possibly combined) exists. Reads the ledger, persisted pending invoices and
+// this session's generations. Returns false only if the operator cancels.
+function ndisInvKnownInvoices(pt){
+  var out = [];
+  var refEnd = function(ref){ var m = String(ref||'').match(/(\d{8})$/); return m ? m[1].slice(0,4)+'-'+m[1].slice(4,6)+'-'+m[1].slice(6,8) : ''; };
+  var add = function(ref, s, e){ if(ref) out.push({ ref:String(ref).toUpperCase(), s:s||'', e:e||refEnd(ref) }); };
+  (S.invoiceLedger||[]).forEach(function(r){ if(r.participant_id===pt.id || (!r.participant_id && r.participant_name===pt.name)) add(r.invoice_ref, r.period_start, r.period_end); });
+  (Array.isArray(pt.pending_invoices) ? pt.pending_invoices : []).concat(pt.pending_invoice ? [pt.pending_invoice] : [])
+    .forEach(function(p){ if(p) add(p.invoice_ref, p.period_start, p.period_end); });
+  (S._pendingGenInvoices||[]).forEach(function(p){ if(p.participantId===pt.id) add(p.invoice_ref, p.period_start, p.period_end); });
+  return out;
+}
+function ndisInvDoubleBillOk(){
+  var pt = (S.participants||[]).find(function(p){ return p.id===eid('ndis-inv-pt').value; });
+  var active = pt ? (pt.budget_lines||[]).filter(function(x){ return x.active!==false; }) : [];
+  var bl = active[parseInt(eid('ndis-inv-bl').value)];
+  var ps = eid('ndis-inv-start').value, pe = eid('ndis-inv-end').value;
+  if(!pt || !bl || !ps || !pe) return true; // the generators report these themselves
+  var thisRef = buildInvoiceRef(bl.rate_card||'core', pe);
+  var overlaps = function(k){ return k.s ? (k.s<=pe && ps<=k.e) : (k.e>=ps && k.e<=pe); };
+  var known = ndisInvKnownInvoices(pt).filter(function(k){ return k.ref!==thisRef && k.e && overlaps(k); });
+  var hits = [], msg = '';
+  if(ndisInvIncludedLine(pt, bl)){
+    hits = known.filter(function(k){
+      return k.ref.indexOf('INV-EMP-')===0 || (k.ref.indexOf('INV-CF-')===0 && S._combinedInvoices && S._combinedInvoices[pt.id+'|'+k.ref]);
+    });
+    msg = 'Employment (0102) may already be billed for an overlapping period';
+  } else if(bl.rate_card==='employment'){
+    var hasCC = active.some(function(x){ return x.rate_card==='core_combined'; });
+    hits = hasCC ? known.filter(function(k){ return k.ref.indexOf('INV-CF-')===0; }) : [];
+    msg = 'A Core-CP/ASC invoice for an overlapping period may already include Employment rows';
+  }
+  var seen = {};
+  hits = hits.filter(function(k){ if(seen[k.ref]) return false; seen[k.ref]=1; return true; });
+  if(!hits.length) return true;
+  return confirm(msg+':\n\n'+hits.map(function(k){ return '  '+k.ref+(k.s?'  ('+k.s+' to '+k.e+')':''); }).join('\n')
+    +'\n\nCheck before billing Employment twice. Generate anyway?');
+}
+
 function genNDISInvoice() {
   var ptId = eid('ndis-inv-pt').value;
   var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
@@ -8302,6 +8436,7 @@ function genNDISInvoice() {
   }};
   if(slOpts2) invOpts2.sleepovers = slOpts2;
   var lines = _buildInvLines(bl, periodStart, periodEnd, travelKm, travelMin, invOpts2);
+  lines = ndisInvAddCombinedLines(pt, bl, lines, periodStart, periodEnd, invOpts2);
   if(lines.length===0){ showToast('Nothing to invoice — enter hours for at least one service','err'); return; }
   var subtotal = lines.reduce(function(s,l){return s+l.amt;},0);
   var invNum = buildInvoiceRef(bl.rate_card||'core', periodEnd);
@@ -8441,6 +8576,7 @@ function genMyPlaceCSV() {
   }};
   if(slOptsC) invOptsC.sleepovers = slOptsC;
   var lines = _buildInvLines(bl, periodStart, periodEnd, travelKm, travelMin, invOptsC);
+  lines = ndisInvAddCombinedLines(pt, bl, lines, periodStart, periodEnd, invOptsC);
   if(lines.length===0){ showToast('Nothing to export — enter hours for at least one service','err'); return; }
   var ndisNum = stripInvisibles(pt.ndis_number||'').replace(/\s+/g,'');
   if(!ndisNum){ showToast('Participant has no NDIS number','err'); return; }
