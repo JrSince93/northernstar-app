@@ -590,7 +590,7 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
 <div id="m-pay" style="display:none"><div class="modal-bg" onclick="if(event.target===this)closeM('m-pay')"><div class="modal">
   <div class="modal-title">New pay run <button class="btn-icon" onclick="closeM('m-pay')">&#x2715;</button></div>
   <div class="form-grid">
-    <div class="field"><label>Employee</label><select id="pr-emp" onchange="togglePayRunFieldsForPayType();calcPay();if(eid('pr-s').value)buildDayGrid(this.value,eid('pr-s').value,eid('pr-e').value)"></select></div>
+    <div class="field"><label>Employee</label><select id="pr-emp" onchange="togglePayRunFieldsForPayType();prApplyEmpTaxDefaults();calcPay();if(eid('pr-s').value)buildDayGrid(this.value,eid('pr-s').value,eid('pr-e').value)"></select></div>
     <div class="field">
       <label>Pay period</label>
       <div style="display:flex;align-items:center;gap:8px">
@@ -616,9 +616,12 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
       <div style="font-size:10px;color:var(--text3);margin-top:4px">Holiday hours are added on top of regular hours. "Hours worked" = non-holiday hours only.</div>
     </div>
     <div id="pr-day-grid" style="display:none;background:var(--bg4);border:1px solid var(--border2);border-radius:var(--r);padding:12px;overflow:auto">
-      <div style="font-size:10px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px">Pay period shift board (select worked shifts)</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px">
+        <div style="font-size:10px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em">Pay period shift board (select worked shifts)</div>
+        <label id="pr-manual-toggle-wrap" style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--text2);cursor:pointer;user-select:none" title="Type hours per day for work that isn't in the participant schedule. Saved on this pay run only."><input type="checkbox" id="pr-manual-on" onchange="prManualToggle()"> Manual entry</label>
+      </div>
       <div id="pr-day-grid-body" style="display:grid;grid-template-columns:repeat(7,minmax(140px,1fr));gap:8px;min-width:980px"></div>
-      <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--text3)"><span>Total: <b id="pr-day-total" style="color:var(--text)">0</b>h</span></div>
+      <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--text3)"><span>Total: <b id="pr-day-total" style="color:var(--text)">0</b>h</span><span id="pr-manual-total" style="display:none"></span></div>
     </div>
     <!-- Sleepover shifts (SCHADS Award) — always visible for hourly pay runs -->
     <div id="pr-sleep-box" style="background:rgba(188,140,255,0.07);border:1px solid rgba(188,140,255,0.25);border-radius:var(--r);padding:12px">
@@ -2014,11 +2017,12 @@ async function saveEmp(){
 }
 
 function openPayModal(){
-  var html='';S.emps.filter(function(e){return e.active;}).forEach(function(e){html+='<option value="'+e.id+'" data-rate="'+e.pay_rate+'" data-type="'+e.pay_type+'" data-sleep-rate="'+resolveSleepoverFlatRate(e)+'">'+e.name+'</option>';});eid('pr-emp').innerHTML=html;
+  var html='';S.emps.filter(function(e){return e.active;}).forEach(function(e){html+='<option value="'+e.id+'" data-rate="'+e.pay_rate+'" data-type="'+e.pay_type+'" data-etype="'+String(e.employment_type||'').replace(/"/g,'&quot;')+'" data-sleep-rate="'+resolveSleepoverFlatRate(e)+'">'+e.name+'</option>';});eid('pr-emp').innerHTML=html;
   ['pr-s','pr-e','pr-hrs','pr-rate'].forEach(function(id){eid(id).value='';});
   if(eid('pr-travel-km'))eid('pr-travel-km').value='';
   ['pp-g','pp-t','pp-s','pp-n'].forEach(function(id){eid(id).textContent='--';});
-  eid('pr-payg-on').checked=true;eid('pr-super-on').checked=true;
+  prApplyEmpTaxDefaults();
+  if(eid('pr-manual-on'))eid('pr-manual-on').checked=false;
   eid('pr-s').value='';eid('pr-e').value='';
   if(eid('pr-hol-hrs'))eid('pr-hol-hrs').value='';
   if(eid('pr-hol-rate'))eid('pr-hol-rate').value='';
@@ -2038,6 +2042,7 @@ function togglePayRunFieldsForPayType(){
   var empType=opt?opt.dataset.type:'hourly';
   var empRate=parseFloat(opt?opt.dataset.rate:0)||0;
   var hoursRow=eid('pr-hours-row'),note=eid('pr-salary-note');
+  if(eid('pr-manual-toggle-wrap'))eid('pr-manual-toggle-wrap').style.display=empType==='salary'?'none':'flex';
   if(!hoursRow||!note)return;
   if(empType==='salary'){
     hoursRow.style.display='none';
@@ -2065,6 +2070,15 @@ function togglePayRunFieldsForPayType(){
     note.style.display='none';
     note.innerHTML='';
   }
+}
+// PAYG/super default: OFF for contractors (responsible for their own tax),
+// ON otherwise, matching the timesheet importer. Both boxes stay editable.
+function prApplyEmpTaxDefaults(){
+  var sel=eid('pr-emp');if(!sel)return;
+  var opt=sel.selectedOptions[0];
+  var isContractor=!!opt&&opt.dataset.etype==='Contractor';
+  eid('pr-payg-on').checked=!isContractor;
+  eid('pr-super-on').checked=!isContractor;
 }
 function checkPeriodHolidays(){
   var s=eid('pr-s').value, e=eid('pr-e').value;
@@ -2432,6 +2446,11 @@ async function savePayRun(){
   var sel=eid('pr-emp'),opt=sel.selectedOptions[0];
   var s=eid('pr-s').value,e=eid('pr-e').value;
   if(!sel.value||!s||!e){showToast('Fill all fields','err');return;}
+  var manualBad=null;
+  document.querySelectorAll('#pr-day-grid .pr-manual-cb:checked').forEach(function(cb){
+    var err=prManualEntryError(cb); if(err&&!manualBad) manualBad=cb.dataset.date+': '+err;
+  });
+  if(manualBad){showToast('Manual entry '+manualBad,'err');return;}
   var p=calcPay();
   var emp2=S.emps.find(function(e){return e.id===sel.value;});
   var hrs=parseFloat(eid('pr-hrs').value)||0;
@@ -2486,6 +2505,12 @@ async function savePayRun(){
         if(cb.dataset.breakMins!==undefined && (parseFloat(cb.dataset.breakMins)||0)>0){
           rows[rows.length-1].clock_hrs = parseFloat(cb.dataset.clockHrs)||null;
           rows[rows.length-1].unpaid_break_mins = parseFloat(cb.dataset.breakMins)||0;
+        }
+        // Manual entry: lives only on this pay run (no block, no participant).
+        // The stored rate is what the payslip prints beside pay_amt.
+        if(cb.dataset.manual==='1'){
+          rows[rows.length-1].manual = true;
+          rows[rows.length-1].rate = parseFloat(cb.dataset.rate)||0;
         }
       });
       if(rows.length>0) dayBreakdown=rows;
@@ -4175,6 +4200,9 @@ function buildPayslipHtml(run) {
           if(d.type==='sleepover_meta'||d.type==='import_meta') return; // handled separately below
           if(!d.worked) return; // unticked days don't appear on paystub
           var ds=d.date, isH=!!VIC_HOLIDAYS[ds];
+          // Manual entries carry an operator-chosen day type (and its rate);
+          // a holiday date typed as weekday must not print as Public Holiday.
+          if(d.manual && d.type!=='holiday') isH=false;
           var shiftLabel = d.shift_label || '';
           if(!shiftLabel && d.block_id){
             var bl = (S.scheduleBlocks||[]).find(function(b){ return b.id===d.block_id; });
@@ -7185,6 +7213,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
         + '</div>'
         + '</label>';
     }).join('') : '<div style="font-size:11px;color:var(--text3)">No shifts</div>';
+    dayCards += prManualCardHtml(ds, DS[dow], dow, getDayTypeForDate(cur));
 
     html+='<div style="background:'+bg+';border:1px solid '+bc+';border-radius:6px;padding:8px;min-height:220px">'
       +'<div style="font-size:10px;font-weight:700;color:'+(isHol?'#f85149':isWk?'var(--gold)':'var(--text2)')+'">'+lbl+'</div>'
@@ -7218,7 +7247,82 @@ function prDayToggle(){
   if(eid('pr-sleep-shifts')) eid('pr-sleep-shifts').value=sleepShifts;
   if(eid('pr-sleep-active-min')) eid('pr-sleep-active-min').value=sleepActiveMins;
   if(eid('pr-hol-hrs'))eid('pr-hol-hrs').value=holH>0?holH:'';
+  prManualRenderTotal();
   calcPay();
+}
+
+// ── Manual entry hours ──
+// For work with no schedule block (e.g. an Employment Pathways instructor):
+// tick a day, type the hours and the day type. Each entry is a .pr-day-cb
+// like a schedule card, so calcPay, savePayRun and the payslip treat it the
+// same way. It is saved only as a day_breakdown row with manual:true. It never
+// reads or writes schedule_blocks or participant rosters. Rate is the
+// employee's own day rate (getEmployeeDayRate); the Rate override box is
+// ignored, as it is for grid cards. Over 5h pays 30 min less (unpaid lunch).
+function prManualOn(){ var t=eid('pr-manual-on'); return !!(t&&t.checked); }
+function prManualCardHtml(ds, dowLbl, dowIdx, autoType){
+  var types=[['weekday','Weekday'],['saturday','Saturday'],['sunday','Sunday'],['holiday','Public holiday']];
+  var opts=types.map(function(t){ return '<option value="'+t[0]+'"'+(t[0]===autoType?' selected':'')+'>'+t[1]+'</option>'; }).join('');
+  var inp='width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border2);color:var(--text);border-radius:var(--r);padding:4px 6px;font-size:11px;margin-top:4px';
+  return '<div class="pr-manual-card" style="display:'+(prManualOn()?'block':'none')+';border:1px dashed var(--border2);border-radius:var(--r);padding:6px;margin-top:6px">'
+    + '<label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--text2);cursor:pointer">'
+    + '<input type="checkbox" class="pr-day-cb pr-manual-cb" data-manual="1" data-date="'+ds+'" data-dow="'+dowLbl+'" data-dow-idx="'+dowIdx+'" data-kind="standard" data-type="'+autoType+'" data-hrs="0" data-pay-amt="0.00" data-rate="0" data-shift-label="Manual entry" data-line-label="Manual entry" onchange="prManualUpdate(this)" style="appearance:none;-webkit-appearance:none;width:14px;height:14px;border-radius:50%;border:2px solid #58a6ff;background:transparent;cursor:pointer">'
+    + 'Manual entry</label>'
+    + '<input type="number" class="pr-manual-hrs" min="0" max="24" step="0.25" placeholder="Hours" oninput="prManualUpdate(this,true)" style="'+inp+'">'
+    + '<select class="pr-manual-type" onchange="prManualUpdate(this)" style="'+inp+'">'+opts+'</select>'
+    + '<div class="pr-manual-info" style="font-size:10px;color:var(--text3);margin-top:4px"></div>'
+    + '</div>';
+}
+function prManualToggle(){
+  var on=prManualOn();
+  document.querySelectorAll('#pr-day-grid .pr-manual-card').forEach(function(c){
+    c.style.display=on?'block':'none';
+    if(!on){ var cb=c.querySelector('.pr-manual-cb'); if(cb) cb.checked=false; }
+  });
+  prDayToggle();
+}
+function prManualUpdate(el, fromHours){
+  var card=el.closest('.pr-manual-card'); if(!card) return;
+  var cb=card.querySelector('.pr-manual-cb'), hIn=card.querySelector('.pr-manual-hrs'), tSel=card.querySelector('.pr-manual-type'), info=card.querySelector('.pr-manual-info');
+  var clock=parseFloat(hIn.value)||0;
+  if(fromHours && clock>0) cb.checked=true; // typing hours ticks the day
+  var emp=(S.emps||[]).find(function(e){ return e.id===eid('pr-emp').value; });
+  var t=tSel.value||'weekday';
+  var rate=getEmployeeDayRate(emp, t);
+  var brk=unpaidBreakMinsFor(clock), paid=paidHrsAfterBreak(clock);
+  var amt=+(paid*rate).toFixed(2);
+  var d=new Date(cb.dataset.date+'T00:00:00');
+  var dLbl=d.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()];
+  cb.dataset.type=t;
+  cb.dataset.hrs=paid.toFixed(2);
+  cb.dataset.rate=rate.toFixed(2);
+  cb.dataset.payAmt=amt.toFixed(2);
+  cb.dataset.lineLabel='Manual entry '+dLbl+' '+paid.toFixed(1)+'h @ $'+rate.toFixed(2)+(brk?' ('+clock.toFixed(1)+'h less '+brk+' min unpaid lunch)':'');
+  if(brk){ cb.dataset.clockHrs=clock.toFixed(2); cb.dataset.breakMins=String(brk); }
+  else { delete cb.dataset.clockHrs; delete cb.dataset.breakMins; }
+  var bad=prManualEntryError(cb);
+  info.style.color=bad?'#f85149':'var(--text3)';
+  info.textContent=bad?bad:(clock>0?(brk?paid.toFixed(1)+'h paid (−'+brk+'m lunch) · ':paid.toFixed(1)+'h · ')+'$'+amt.toFixed(2):'');
+  prDayToggle();
+}
+// Validation for one ticked manual entry; returns an error string or ''.
+function prManualEntryError(cb){
+  var card=cb.closest('.pr-manual-card');
+  var clock=parseFloat((card&&card.querySelector('.pr-manual-hrs')||{}).value)||0;
+  var s=eid('pr-s').value, e=eid('pr-e').value, ds=cb.dataset.date||'';
+  if(!(clock>0)) return 'Enter hours > 0';
+  if(clock>24) return 'Max 24h per day';
+  if(!s||!e||ds<s||ds>e) return 'Date outside pay period';
+  return '';
+}
+function prManualRenderTotal(){
+  var el=eid('pr-manual-total'); if(!el) return;
+  var cbs=document.querySelectorAll('#pr-day-grid .pr-manual-cb:checked');
+  if(!prManualOn()||!cbs.length){ el.style.display='none'; el.textContent=''; return; }
+  var h=0,a=0;
+  cbs.forEach(function(cb){ h+=parseFloat(cb.dataset.hrs)||0; a+=parseFloat(cb.dataset.payAmt)||0; });
+  el.style.display='inline';
+  el.innerHTML='Manual: <b style="color:var(--text)">'+parseFloat(h.toFixed(2))+'h</b> paid &middot; <b style="color:var(--text)">'+fmt(a)+'</b>';
 }
 
 // ── NDIS Invoice Generator (Cash Book → Participant) ──
