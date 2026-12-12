@@ -153,6 +153,26 @@ input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:inse
 input::placeholder,textarea::placeholder{color:var(--text3)}
 input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.45)}
 input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
+/* Checkboxes: one look app-wide (.cb-circle is now just a hook). The input rule above (width:100%, padding,
+   radius, appearance:none) would otherwise draw every checkbox as an empty
+   pill with no visible tick. #tx-recurring is the hidden input behind the
+   Cash Book toggle switch and keeps its own styling. */
+input[type=checkbox]:not([id=tx-recurring]){appearance:none;-webkit-appearance:none;width:20px;height:20px;min-width:20px;padding:0;margin:0;border:1.5px solid var(--border2);border-radius:5px;background:rgba(9,13,24,.6) no-repeat center/14px 14px;box-shadow:none;cursor:pointer;flex-shrink:0;vertical-align:middle;transition:background-color .15s,border-color .15s,box-shadow .15s}
+input[type=checkbox]:not([id=tx-recurring]):hover{border-color:#13829B;box-shadow:0 0 0 3px rgba(19,130,155,.15)}
+input[type=checkbox]:not([id=tx-recurring]):focus{box-shadow:none}
+input[type=checkbox]:not([id=tx-recurring]):focus-visible{outline:2px solid #4cc2e0;outline-offset:2px}
+input[type=checkbox]:not([id=tx-recurring]):checked{background-color:#13829B;border-color:#13829B;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allowed;box-shadow:none}
+/* Select pay period: one clickable row per pay run */
+.pp-run-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:8px 10px;margin-bottom:4px;border:1px solid var(--border);border-left:3px solid transparent;border-radius:6px;cursor:pointer;user-select:none;opacity:.55;transition:background-color .15s,border-color .15s,opacity .15s}
+.pp-run-row:hover{opacity:.8;border-color:var(--border2)}
+.pp-run-row.on{opacity:1;background:rgba(19,130,155,.10);border-left-color:#13829B}
+.pp-run-row.nobank{background:rgba(248,81,73,.06)}
+.pp-run-row.nobank.on{background:rgba(248,81,73,.11)}
+.pp-run-name{font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp-run-pills{display:flex;gap:4px;white-space:nowrap}
+.pp-run-pills .badge{font-size:9px;padding:2px 7px}
+.pp-run-net{min-width:84px;text-align:right;font-size:12px;color:var(--text2);font-variant-numeric:tabular-nums}
 .btn{display:inline-flex;align-items:center;gap:6px;padding:8px 15px;border-radius:var(--r);font-size:12px;font-weight:600;cursor:pointer;border:1px solid transparent;transition:background-color .18s,border-color .18s,color .18s,box-shadow .18s,transform .12s;white-space:nowrap;letter-spacing:.005em}
 .btn:active{transform:scale(.98)}
 .btn-primary{background:linear-gradient(135deg,#3aa9c9,#1f7fa6);color:#fff;box-shadow:0 1px 0 rgba(255,255,255,.15) inset,0 4px 14px -6px rgba(31,127,166,.55)}
@@ -260,10 +280,6 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
   table{min-width:400px}
 }
 /* Filled-circle toggle: empty when off, solid teal with white tick when on. */
-.cb-circle{appearance:none;-webkit-appearance:none;width:20px;height:20px;border-radius:50%;border:2px solid var(--blue);background:transparent;cursor:pointer;flex-shrink:0;position:relative;transition:background .12s ease,box-shadow .15s ease}
-.cb-circle:checked{background:linear-gradient(135deg,#48bcdc,#1f7fa6)}
-.cb-circle:checked::after{content:'';position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
-.cb-circle:hover{box-shadow:0 0 0 4px rgba(76,194,224,.13)}
 
 /* ── Login: hero moment. Overrides target the fixed inline-styled markup —
    cosmetic only, IDs and doLogin flow untouched. ── */
@@ -4926,27 +4942,28 @@ function ppRenderRunList(){
     var emp = S.emps.find(function(e){ return e.id === r.employee_id; });
     var name = (emp && emp.name) || r._empName || r.employee_name || 'Unknown employee';
     var prob = ppRunBankProblem(r);
-    var st = r.status || '--';
-    var stClr = st === 'paid' ? 'var(--in)' : 'var(--text3)';
-    return '<label style="display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border)">'
-      + '<input type="checkbox" class="pp-run-cb" data-run-id="'+ppEsc(r.id)+'"'+(ppRunTicked[r.id]?' checked':'')+' onchange="ppToggleRun(this)">'
-      + '<span style="flex:1;color:var(--text)">'+ppEsc(name)
-      + (prob ? ' <span style="font-size:10px;color:#f85149;font-weight:600">'+prob+'</span>' : '')+'</span>'
-      + '<span style="font-size:10px;color:'+stClr+';text-transform:uppercase;letter-spacing:.04em">'+ppEsc(st)+'</span>'
-      + '<span style="min-width:80px;text-align:right;color:var(--text2);font-variant-numeric:tabular-nums">'+fmt(parseFloat(r.net_pay||0))+'</span>'
+    // Same Paid / Processed pills as the pay run table (renderPR).
+    var stPill = (r.status||'processed') === 'paid' ? '<span class="badge badge-green">Paid</span>' : '<span class="badge badge-gold">Processed</span>';
+    var on = !!ppRunTicked[r.id];
+    return '<label class="pp-run-row'+(on?' on':'')+(prob?' nobank':'')+'">'
+      + '<input type="checkbox" class="pp-run-cb" data-run-id="'+ppEsc(r.id)+'"'+(on?' checked':'')+' onchange="ppToggleRun(this)">'
+      + '<span class="pp-run-name" title="'+ppEsc(name)+'">'+ppEsc(name)+'</span>'
+      + '<span class="pp-run-pills">'+(prob ? '<span class="badge badge-red">'+(prob==='no bank details'?'No bank details':'No employee record')+'</span>' : '')+stPill+'</span>'
+      + '<span class="pp-run-net">'+fmt(parseFloat(r.net_pay||0))+'</span>'
       + '</label>';
   }).join('');
   box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">'
     + '<div style="font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.05em">Pay runs in this period</div>'
     + '<div style="font-size:11px"><a href="#" onclick="ppSelectAllRuns(true);return false" style="color:var(--blue)">Select all</a> / <a href="#" onclick="ppSelectAllRuns(false);return false" style="color:var(--blue)">Select none</a></div>'
     + '</div>'
-    + '<div style="max-height:220px;overflow:auto">' + rows + '</div>'
+    + '<div style="max-height:260px;overflow:auto;padding-right:2px">' + rows + '</div>'
     + '<div id="pp-run-total" style="font-size:11px;color:var(--text2);margin-top:8px"></div>';
   ppRenderRunTotal();
 }
-function ppToggleRun(cb){ ppRunTicked[cb.dataset.runId] = cb.checked; ppRenderRunTotal(); }
+function ppStyleRunRow(cb){ var row = cb.closest('.pp-run-row'); if(row) row.classList.toggle('on', cb.checked); }
+function ppToggleRun(cb){ ppRunTicked[cb.dataset.runId] = cb.checked; ppStyleRunRow(cb); ppRenderRunTotal(); }
 function ppSelectAllRuns(on){
-  document.querySelectorAll('#pp-run-list .pp-run-cb').forEach(function(cb){ cb.checked = on; ppRunTicked[cb.dataset.runId] = on; });
+  document.querySelectorAll('#pp-run-list .pp-run-cb').forEach(function(cb){ cb.checked = on; ppRunTicked[cb.dataset.runId] = on; ppStyleRunRow(cb); });
   ppRenderRunTotal();
 }
 // Ticked run ids for the current period, in S.runs order.
@@ -7302,7 +7319,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
       var checked = !!lastPattern[key];
       return '<label style="display:block;background:var(--bg4);border:1px solid var(--border2);border-radius:var(--r);padding:8px;margin-bottom:8px;cursor:pointer;opacity:'+(checked?'1':'0.5')+'">'
         + '<div style="display:flex;align-items:flex-start;gap:8px">'
-        + '<input type="checkbox" class="pr-day-cb" '+(checked?'checked':'')+' data-date="'+ds+'" data-dow="'+DS[dow]+'" data-dow-idx="'+dow+'" data-hrs="'+paidHrs.toFixed(2)+'"'+breakData+' data-type="'+cType+'" data-kind="'+(b.shift_kind||'standard')+'" data-active-mins="'+activeMins.toFixed(0)+'" data-pay-amt="'+payAmt.toFixed(2)+'" data-line-label="'+lineLabel.replace(/"/g,'&quot;')+'" data-shift-label="'+String(b.name||'Shift').replace(/"/g,'&quot;')+'" data-block-id="'+(b.id||'')+'" data-participant-id="'+(b.participant_id||'')+'"'+soData+' onchange="prDayToggle()" style="appearance:none;-webkit-appearance:none;width:16px;height:16px;border-radius:50%;border:2px solid #58a6ff;background:transparent;margin-top:2px;cursor:pointer">'
+        + '<input type="checkbox" class="pr-day-cb" '+(checked?'checked':'')+' data-date="'+ds+'" data-dow="'+DS[dow]+'" data-dow-idx="'+dow+'" data-hrs="'+paidHrs.toFixed(2)+'"'+breakData+' data-type="'+cType+'" data-kind="'+(b.shift_kind||'standard')+'" data-active-mins="'+activeMins.toFixed(0)+'" data-pay-amt="'+payAmt.toFixed(2)+'" data-line-label="'+lineLabel.replace(/"/g,'&quot;')+'" data-shift-label="'+String(b.name||'Shift').replace(/"/g,'&quot;')+'" data-block-id="'+(b.id||'')+'" data-participant-id="'+(b.participant_id||'')+'"'+soData+' onchange="prDayToggle()">'
         + '<div style="flex:1">'
         + '<div style="font-size:12px;font-weight:700;color:var(--text)">'+(b.name||'Shift')+'</div>'
         + '<div style="font-size:11px;color:var(--text3);margin-top:2px">'+(b.start_time||'')+'–'+(b.end_time||'')+' · '+hrs.toFixed(1)+'h'
@@ -7325,7 +7342,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
     idx++;cur.setDate(cur.getDate()+1);
   }
   body.innerHTML=html;grid.style.display='block';
-  if(!document.getElementById('dcS')){var st=document.createElement('style');st.id='dcS';st.textContent='.pr-day-cb:checked{background:#58a6ff !important;border-color:#58a6ff !important;box-shadow:0 0 0 2px rgba(88,166,255,.2)}.pr-day-cb[data-type=holiday]:checked{background:#f85149 !important;border-color:#f85149 !important;box-shadow:0 0 0 2px rgba(248,81,73,.2)}';document.head.appendChild(st);}  
+  if(!document.getElementById('dcS')){var st=document.createElement('style');st.id='dcS';st.textContent='.pr-day-cb[data-type=holiday]:checked{background-color:#f85149 !important;border-color:#f85149 !important}';document.head.appendChild(st);}  
   prDayToggle();
 }
 function prDayToggle(){
@@ -7367,7 +7384,7 @@ function prManualCardHtml(ds, dowLbl, dowIdx, autoType){
   var inp='width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border2);color:var(--text);border-radius:var(--r);padding:4px 6px;font-size:11px;margin-top:4px';
   return '<div class="pr-manual-card" style="display:'+(prManualOn()?'block':'none')+';border:1px dashed var(--border2);border-radius:var(--r);padding:6px;margin-top:6px">'
     + '<label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:var(--text2);cursor:pointer">'
-    + '<input type="checkbox" class="pr-day-cb pr-manual-cb" data-manual="1" data-date="'+ds+'" data-dow="'+dowLbl+'" data-dow-idx="'+dowIdx+'" data-kind="standard" data-type="'+autoType+'" data-hrs="0" data-pay-amt="0.00" data-rate="0" data-shift-label="Manual entry" data-line-label="Manual entry" onchange="prManualUpdate(this)" style="appearance:none;-webkit-appearance:none;width:14px;height:14px;border-radius:50%;border:2px solid #58a6ff;background:transparent;cursor:pointer">'
+    + '<input type="checkbox" class="pr-day-cb pr-manual-cb" data-manual="1" data-date="'+ds+'" data-dow="'+dowLbl+'" data-dow-idx="'+dowIdx+'" data-kind="standard" data-type="'+autoType+'" data-hrs="0" data-pay-amt="0.00" data-rate="0" data-shift-label="Manual entry" data-line-label="Manual entry" onchange="prManualUpdate(this)">'
     + 'Manual entry</label>'
     + '<input type="number" class="pr-manual-hrs" min="0" max="24" step="0.25" placeholder="Hours" oninput="prManualUpdate(this,true)" style="'+inp+'">'
     + '<select class="pr-manual-type" onchange="prManualUpdate(this)" style="'+inp+'">'+opts+'</select>'
@@ -8053,7 +8070,7 @@ function iiDaysSelectorHtml(prefix){
   var days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   return '<div style="margin-top:5px">'
     +'<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;color:var(--text2)">'
-      +'<input type="checkbox" id="'+prefix+'-days-toggle" class="cb-circle" style="width:16px;height:16px" '
+      +'<input type="checkbox" id="'+prefix+'-days-toggle" class="cb-circle" '
       +'onchange="eid(\''+prefix+'-days-row\').style.display=this.checked?\'flex\':\'none\';updateDaysReadout(\''+prefix+'\');iiOvrRender(\''+prefix+'\')"> Specific days</label>'
     +'<div id="'+prefix+'-days-row" style="display:none;gap:5px;flex-wrap:wrap;margin-top:6px">'
     +days.map(function(d,i){
@@ -8523,7 +8540,7 @@ function ndisInvCombineSectionHtml(pt, bl){
   var opts = combo.map(function(x){ return '<option value="'+x.id+'">'+(x.name||'Employment')+'</option>'; }).join('');
   return '<div class="field" style="margin-top:8px;border-top:1px solid var(--border2);padding-top:8px">'
     +'<label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px">'
-      +'<input type="checkbox" id="ii-incl-emp" class="cb-circle" style="width:16px;height:16px" '
+      +'<input type="checkbox" id="ii-incl-emp" class="cb-circle" '
       +'onchange="eid(\'ii-emp-sec\').style.display=this.checked?\'block\':\'none\';iiOvrRender(\'ii-hrs\')"> Include Employment (0102) on this invoice</label>'
     +'<select id="ii-incl-emp-bl" style="margin-top:5px'+(combo.length>1?'':';display:none')+'">'+opts+'</select>'
     +'<div id="ii-emp-sec" style="display:none;margin-top:6px">'
