@@ -339,7 +339,7 @@ An instance's `month` always derives from its **transaction's date** (`expTxMont
 
 ## Company & participant reference
 
-- **Falaax Group Pty Ltd** t/a Northern Star Support Services — ABN 22 671 393 070, 12 Dimboola Rd Broadmeadows VIC 3064, 03 7057 1645, Admin@NorthernStarSupport.com. Wise BSB 774-001, account 243610957.
+- **Falaax Group Pty Ltd** t/a Northern Star Support Services — ABN 22 671 393 070, 12 Dimboola Rd Broadmeadows VIC 3047, 03 7057 1645, Admin@NorthernStarSupport.com. Wise BSB 774-001, account 243610957.
 - **Abdi Hussein Siyad** — NDIS 431576794, plan 06/03/2026–05/03/2028, Core Flexible agency-managed; plan manager Rebecca at Capital Guardians (**Abdi only — never assume she covers other participants**).
 - **Lita Lee McKenzie** — NDIS 430926284 (`participant_id 9cc220cd-113c-44a7-b401-e04506155ff6`), plan Feb 2026–Feb 2027, NSS takeover **02/07/2026**. Three live budget lines (checked 2026-12-11):
   - SIL `bl-1783271548173`, agency-managed (0138, billed via myplace, monthly funding schedule, funding $207,947.82).
