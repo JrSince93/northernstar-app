@@ -9443,7 +9443,6 @@ async function fetchWiseTransfers() {
           var stmtData = await stmtResp.json();
           var txs = (stmtData && stmtData.transactions) || [];
           if(txs.length > 0) {
-            try { console.log('[Wise debug] statement first tx:', JSON.stringify(txs[0]).slice(0,800)); } catch(_){}
             S.wiseTransfers = txs.map(mapWiseStatementTx);
             S.wiseSource = 'statement';
             console.log('[Wise] Loaded ' + S.wiseTransfers.length + ' transfers from statement endpoint');
@@ -9468,9 +9467,6 @@ async function fetchWiseTransfers() {
     if(!resp.ok) throw new Error('HTTP ' + resp.status);
     var data = await resp.json();
     var activities = (data && data.activities) || (Array.isArray(data) ? data : []) || [];
-    if(activities.length > 0) {
-      try { console.log('[Wise debug] activities first item:', JSON.stringify(activities[0]).slice(0,1200)); } catch(_){}
-    }
     S.wiseTransfers = activities.map(mapWiseActivity);
     S.wiseSource = 'activities';
     console.log('[Wise] Loaded ' + S.wiseTransfers.length + ' transfers from activities endpoint (fallback — cash book import paused)');
