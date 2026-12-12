@@ -652,7 +652,7 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
 
 <!-- Pay Period Picker Modal -->
 <div id="payperiod-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:300;align-items:center;justify-content:center">
-  <div style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--r2);padding:24px;width:380px;max-width:calc(100vw - 40px)">
+  <div style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--r2);padding:24px;width:420px;max-width:calc(100vw - 40px);max-height:calc(100vh - 40px);overflow:auto">
     <div style="font-size:16px;font-weight:600;color:var(--text);margin-bottom:4px;display:flex;align-items:center;justify-content:space-between">
       Select pay period
       <button class="btn-icon" onclick="closePayPeriodPicker()">&#x2715;</button>
@@ -674,9 +674,12 @@ input[type=number]{text-align:right;font-variant-numeric:tabular-nums}
     <!-- Calendar grid -->
     <div id="cal-grid"></div>
 
+    <!-- Pay runs in the selected period: tick which go into the payment file -->
+    <div id="pp-run-list" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)"></div>
+
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
       <button class="btn btn-outline" onclick="closePayPeriodPicker()">Cancel</button>
-      <button class="btn btn-primary" onclick="confirmPayPeriod()">Export this period</button>
+      <button class="btn btn-primary" id="pp-export-btn" onclick="confirmPayPeriod()">Export this period</button>
     </div>
   </div>
 </div>
@@ -4873,6 +4876,99 @@ function renderPayPeriodCalendar() {
   eid('pp-sel-label').style.color = isEvenSel ? '#58a6ff' : '#3fb950';
   eid('pp-sel-label').style.borderColor = isEvenSel ? '#1a3554' : '#1a3d2e';
   eid('pp-sel-label').style.background = isEvenSel ? 'rgba(88,166,255,0.1)' : 'rgba(63,185,80,0.1)';
+  ppRenderRunList();
+}
+
+// ── Payment file: choose which of the period's pay runs to include ──
+// The list shows exactly the runs doExportPaymentFile would export for the
+// selected period (ppRunsInPeriod is the one filter both use). Every run
+// starts ticked, paid ones included, so "Select all" builds the same file as
+// before this list existed. Selection resets when the period changes.
+var ppRunTicked = {};      // run id -> true/false for the current period
+var ppRunPeriodKey = null; // 'start|end' the ticks belong to
+function ppRunsInPeriod(periodStartStr, periodEndStr){
+  return S.runs.filter(function(r){
+    var pe = r.period_end || '';
+    if(!pe) return false;
+    return pe >= periodStartStr && pe <= periodEndStr;
+  });
+}
+function ppSelectedPeriodStrs(){
+  if(selectedPeriodIdx === undefined || selectedPeriodIdx === null) return null;
+  var sel = getPayPeriodStartEnd(selectedPeriodIdx);
+  return { start: fmtDate(sel.start), end: fmtDate(sel.end) };
+}
+function ppEsc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+// Why a run can't be written to the file (same checks as doExportPaymentFile).
+function ppRunBankProblem(r){
+  var emp = S.emps.find(function(e){ return e.id === r.employee_id; });
+  if(!emp) return 'no employee record';
+  if(!emp.bank_account || !emp.bank_bsb) return 'no bank details';
+  return '';
+}
+function ppRenderRunList(){
+  var box = eid('pp-run-list'); if(!box) return;
+  var per = ppSelectedPeriodStrs();
+  var btn = eid('pp-export-btn');
+  if(!per){ box.innerHTML=''; if(btn) btn.disabled=true; return; }
+  var key = per.start + '|' + per.end;
+  var runs = ppRunsInPeriod(per.start, per.end);
+  if(key !== ppRunPeriodKey){
+    ppRunPeriodKey = key; ppRunTicked = {};
+    runs.forEach(function(r){ ppRunTicked[r.id] = true; });
+  }
+  if(!runs.length){
+    box.innerHTML = '<div style="font-size:12px;color:var(--text3)">No pay runs end in this period.</div>';
+    if(btn) btn.disabled = true;
+    return;
+  }
+  var rows = runs.map(function(r){
+    var emp = S.emps.find(function(e){ return e.id === r.employee_id; });
+    var name = (emp && emp.name) || r._empName || r.employee_name || 'Unknown employee';
+    var prob = ppRunBankProblem(r);
+    var st = r.status || '--';
+    var stClr = st === 'paid' ? 'var(--in)' : 'var(--text3)';
+    return '<label style="display:flex;align-items:center;gap:8px;padding:5px 2px;font-size:12px;cursor:pointer;border-bottom:1px solid var(--border)">'
+      + '<input type="checkbox" class="pp-run-cb" data-run-id="'+ppEsc(r.id)+'"'+(ppRunTicked[r.id]?' checked':'')+' onchange="ppToggleRun(this)">'
+      + '<span style="flex:1;color:var(--text)">'+ppEsc(name)
+      + (prob ? ' <span style="font-size:10px;color:#f85149;font-weight:600">'+prob+'</span>' : '')+'</span>'
+      + '<span style="font-size:10px;color:'+stClr+';text-transform:uppercase;letter-spacing:.04em">'+ppEsc(st)+'</span>'
+      + '<span style="min-width:80px;text-align:right;color:var(--text2);font-variant-numeric:tabular-nums">'+fmt(parseFloat(r.net_pay||0))+'</span>'
+      + '</label>';
+  }).join('');
+  box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">'
+    + '<div style="font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.05em">Pay runs in this period</div>'
+    + '<div style="font-size:11px"><a href="#" onclick="ppSelectAllRuns(true);return false" style="color:var(--blue)">Select all</a> / <a href="#" onclick="ppSelectAllRuns(false);return false" style="color:var(--blue)">Select none</a></div>'
+    + '</div>'
+    + '<div style="max-height:220px;overflow:auto">' + rows + '</div>'
+    + '<div id="pp-run-total" style="font-size:11px;color:var(--text2);margin-top:8px"></div>';
+  ppRenderRunTotal();
+}
+function ppToggleRun(cb){ ppRunTicked[cb.dataset.runId] = cb.checked; ppRenderRunTotal(); }
+function ppSelectAllRuns(on){
+  document.querySelectorAll('#pp-run-list .pp-run-cb').forEach(function(cb){ cb.checked = on; ppRunTicked[cb.dataset.runId] = on; });
+  ppRenderRunTotal();
+}
+// Ticked run ids for the current period, in S.runs order.
+function ppTickedRunIds(){
+  var per = ppSelectedPeriodStrs(); if(!per) return [];
+  return ppRunsInPeriod(per.start, per.end).filter(function(r){ return !!ppRunTicked[r.id]; }).map(function(r){ return r.id; });
+}
+function ppRenderRunTotal(){
+  var el = eid('pp-run-total'), btn = eid('pp-export-btn');
+  var per = ppSelectedPeriodStrs();
+  var runs = per ? ppRunsInPeriod(per.start, per.end) : [];
+  var n=0, amt=0, bn=0, bamt=0;
+  runs.forEach(function(r){
+    if(!ppRunTicked[r.id]) return;
+    var net = parseFloat(r.net_pay||0);
+    if(ppRunBankProblem(r)){ bn++; bamt += net; } else { n++; amt += net; }
+  });
+  if(el){
+    el.innerHTML = '<b style="color:var(--text)">'+(n+bn)+'</b> of '+runs.length+' ticked &middot; <b style="color:var(--text)">'+fmt(amt)+'</b> in the file ('+n+' run'+(n===1?'':'s')+')'
+      + (bn ? '<div style="color:#f85149;margin-top:3px">'+bn+' ticked without bank details ('+fmt(bamt)+') &mdash; not in the file</div>' : '');
+  }
+  if(btn) btn.disabled = (n + bn) === 0;
 }
 
 function selectPeriod(idx) {
@@ -4896,16 +4992,21 @@ function confirmPayPeriod() {
   var sel = getPayPeriodStartEnd(selectedPeriodIdx);
   var periodStartStr = fmtDate(sel.start);
   var periodEndStr   = fmtDate(sel.end);
+  var tickedIds = ppTickedRunIds();
+  if(!tickedIds.length) return; // button is disabled; belt and braces
   closePayPeriodPicker();
-  doExportPaymentFile(platform, periodStartStr, periodEndStr);
+  doExportPaymentFile(platform, periodStartStr, periodEndStr, tickedIds);
 }
 
 function exportPaymentFile(platform) {
   calViewYear = null; calViewMonth = null; selectedPeriodIdx = undefined;
+  ppRunPeriodKey = null; ppRunTicked = {};
   openPayPeriodPicker(platform);
 }
 
-function doExportPaymentFile(platform, periodStartStr, periodEndStr) {
+// onlyRunIds (optional): the run ids ticked in the picker. Omitted = every
+// run in the period, exactly as before the picker list existed.
+function doExportPaymentFile(platform, periodStartStr, periodEndStr, onlyRunIds) {
   // A run belongs to this window when its period_end falls inside it.
   //
   // NOT paid_date: that is the Friday AFTER the period ends (see nextFriday), so
@@ -4917,11 +5018,7 @@ function doExportPaymentFile(platform, periodStartStr, periodEndStr) {
   // run, so requiring containment left those unexportable in every period.
   // Anchoring on period_end alone pays every run exactly once, in the fortnight
   // it ends in — verified across all 11 periods of live data.
-  var runs = S.runs.filter(function(r){
-    var pe = r.period_end || '';
-    if(!pe) return false;
-    return pe >= periodStartStr && pe <= periodEndStr;
-  });
+  var runs = ppRunsInPeriod(periodStartStr, periodEndStr);
 
   if(runs.length === 0) {
     // Deliberately no "export all runs instead" option. That built a payment
@@ -4931,6 +5028,10 @@ function doExportPaymentFile(platform, periodStartStr, periodEndStr) {
       + 'Nothing has been exported.\n\n'
       + 'Check the period you selected, or process the pay runs for it first.');
     return;
+  }
+  if(Array.isArray(onlyRunIds)){
+    runs = runs.filter(function(r){ return onlyRunIds.indexOf(r.id) !== -1; });
+    if(runs.length === 0){ showToast('No pay runs ticked — nothing exported','err'); return; }
   }
 
   var csv = '';
