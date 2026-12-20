@@ -214,6 +214,7 @@ Every pay run that becomes paid gets a PDF of its payslip saved to the private `
 
 **When it saves.** Saving is automatic only, and covers only runs that become paid **in the current session**:
 - `syncPayRunWiseStatuses` (~line 8635) checks the result of its paid write. If the update returns a row, it calls `queuePayslipSave(run)`. This is the only code path that sets `pay_runs.status='paid'`. It runs in the background from `initWiseSync` on every admin page load, and from the Payroll tab's "Refresh Wise" button. Both are admin-only.
+- **`paid_date` is the planned Friday (`nextFriday`) only until the run is paid.** The write that sets `status='paid'` also sets the real date, guarded by `.eq('status','processed')`, because the payslip prints it and the PDF can't be replaced. The Wise check uses the matched transfer's Melbourne day (`wiseMelbDate`). "Mark paid" asks for it, defaulting to today in Melbourne. The run's cash-book row takes the same date, so payroll rows are dated by Melbourne day, unlike imported `WISE-` rows (UTC day). An unpaid run's payslip prints "Planned pay date:" instead of "Paid:".
 - The queue (`drainPayslipQueue`) starts about 1.5 s after it is first filled and saves one run at a time.
 - A failed save never blocks payment. The run stays paid, a toast says "Payslip not saved - retry", and a persistent bar (`renderPayslipRetryBar`) offers **Retry**. That bar is the only manual way to save.
 - Already-paid runs are never saved implicitly. That is the backfill, a separate approved step.

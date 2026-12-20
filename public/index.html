@@ -4183,6 +4183,8 @@ function buildPayslipHtml(run) {
   var periodStart=run.period_start||'',periodEnd=run.period_end||'';
   var refNo='PS-'+run.id.slice(0,8).toUpperCase();
   var paidDate=run.paid_date||periodEnd;
+  // Until the run is paid, paid_date is only the planned Friday.
+  var paidLabel=run.status==='paid'?'Paid: ':'Planned pay date: ';
   var bsb=emp.bank_bsb||'',acct=emp.bank_account||'';
   var acctMask=acct.length>4?'xxxx '+acct.slice(-4):acct;
   var DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -4376,7 +4378,7 @@ function buildPayslipHtml(run) {
       dr += renderDayRow(cur);
     }
   }
-  var h='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Payslip - '+emp.name+'</title><style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:0;padding:0;background:#fff;color:#1a1a1a}.page{max-width:720px;margin:0 auto;padding:40px}@media print{.page{padding:20px}}</style></head><body><div class="page"><div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:28px;padding-bottom:20px;border-bottom:2px solid #1a1a1a"><div><div style="font-size:18px;font-weight:700;margin-bottom:4px">Northern Star Support Services</div><div style="font-size:12px;color:#555;line-height:1.6">Falaax Group Pty Ltd<br>ABN: 22 671 393 070<br>12 Dimboola Rd, Broadmeadows VIC 3047<br>Phone: 03 7057 1645</div></div><div style="text-align:right"><div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.05em">Payslip</div><div style="font-size:18px;font-weight:700">'+refNo+'</div><div style="font-size:12px;color:#888;margin-top:6px">Paid: '+paidDate+'</div></div></div><div style="background:#f8f9fa;border:1px solid #e5e5e5;border-radius:8px;padding:16px;margin-bottom:20px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px"><div><span style="color:#888">Name:</span> <b>'+emp.name+'</b></div><div><span style="color:#888">Role:</span> '+(emp.role||'--')+'</div><div><span style="color:#888">Employment:</span> '+(emp.employment_type||'--')+'</div><div><span style="color:#888">Period:</span> '+periodStart+' to '+periodEnd+'</div></div></div><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#888;margin-bottom:8px">Days Worked</div><table style="width:100%;border-collapse:collapse;margin-bottom:20px"><thead><tr style="background:#f0f0f0"><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Date</th><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Day</th><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Type</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Hours</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Rate</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Amount</th></tr></thead><tbody>'+dr+sleepRows+travelRows+'</tbody></table><div style="display:flex;justify-content:flex-end;margin-bottom:20px"><div style="width:280px"><div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px"><span>Gross pay</span><span style="font-weight:600">$'+gross.toFixed(2)+'</span></div>'+(tax>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#dc2626"><span>PAYG tax withheld</span><span>-$'+tax.toFixed(2)+'</span></div>':'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#888"><span>PAYG tax</span><span>Not withheld</span></div>')+'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#d97706"><span>'+superLabel+'</span><span>$'+sup.toFixed(2)+'</span></div><div style="display:flex;justify-content:space-between;padding:10px 0;font-size:16px;font-weight:700;border-top:2px solid #1a1a1a;margin-top:4px;color:#15803d"><span>Net pay to bank</span><span>$'+net.toFixed(2)+'</span></div></div></div>'+(bsb?'<div style="background:#f0f9f4;border:2px solid #22c55e;border-radius:10px;padding:16px;text-align:center;margin-bottom:20px"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#16a34a;margin-bottom:6px">Deposited to your account</div><div style="font-size:13px;color:#15803d">BSB: '+bsb+' | Account: '+acctMask+'</div><div style="font-size:24px;font-weight:700;color:#15803d;margin-top:8px">$'+net.toFixed(2)+'</div></div>':'')+'<div style="margin-top:30px;padding-top:16px;border-top:1px solid #e5e5e5;font-size:11px;color:#aaa;text-align:center;line-height:1.6">Northern Star Support Services - Falaax Group Pty Ltd - ABN 22 671 393 070</div></div></body></html>';
+  var h='<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Payslip - '+emp.name+'</title><style>body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;margin:0;padding:0;background:#fff;color:#1a1a1a}.page{max-width:720px;margin:0 auto;padding:40px}@media print{.page{padding:20px}}</style></head><body><div class="page"><div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:28px;padding-bottom:20px;border-bottom:2px solid #1a1a1a"><div><div style="font-size:18px;font-weight:700;margin-bottom:4px">Northern Star Support Services</div><div style="font-size:12px;color:#555;line-height:1.6">Falaax Group Pty Ltd<br>ABN: 22 671 393 070<br>12 Dimboola Rd, Broadmeadows VIC 3047<br>Phone: 03 7057 1645</div></div><div style="text-align:right"><div style="font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.05em">Payslip</div><div style="font-size:18px;font-weight:700">'+refNo+'</div><div style="font-size:12px;color:#888;margin-top:6px">'+paidLabel+paidDate+'</div></div></div><div style="background:#f8f9fa;border:1px solid #e5e5e5;border-radius:8px;padding:16px;margin-bottom:20px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px"><div><span style="color:#888">Name:</span> <b>'+emp.name+'</b></div><div><span style="color:#888">Role:</span> '+(emp.role||'--')+'</div><div><span style="color:#888">Employment:</span> '+(emp.employment_type||'--')+'</div><div><span style="color:#888">Period:</span> '+periodStart+' to '+periodEnd+'</div></div></div><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#888;margin-bottom:8px">Days Worked</div><table style="width:100%;border-collapse:collapse;margin-bottom:20px"><thead><tr style="background:#f0f0f0"><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Date</th><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Day</th><th style="padding:8px 10px;text-align:left;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Type</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Hours</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Rate</th><th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;text-transform:uppercase;color:#666">Amount</th></tr></thead><tbody>'+dr+sleepRows+travelRows+'</tbody></table><div style="display:flex;justify-content:flex-end;margin-bottom:20px"><div style="width:280px"><div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px"><span>Gross pay</span><span style="font-weight:600">$'+gross.toFixed(2)+'</span></div>'+(tax>0?'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#dc2626"><span>PAYG tax withheld</span><span>-$'+tax.toFixed(2)+'</span></div>':'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#888"><span>PAYG tax</span><span>Not withheld</span></div>')+'<div style="display:flex;justify-content:space-between;padding:6px 0;font-size:13px;color:#d97706"><span>'+superLabel+'</span><span>$'+sup.toFixed(2)+'</span></div><div style="display:flex;justify-content:space-between;padding:10px 0;font-size:16px;font-weight:700;border-top:2px solid #1a1a1a;margin-top:4px;color:#15803d"><span>Net pay to bank</span><span>$'+net.toFixed(2)+'</span></div></div></div>'+(bsb?'<div style="background:#f0f9f4;border:2px solid #22c55e;border-radius:10px;padding:16px;text-align:center;margin-bottom:20px"><div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#16a34a;margin-bottom:6px">Deposited to your account</div><div style="font-size:13px;color:#15803d">BSB: '+bsb+' | Account: '+acctMask+'</div><div style="font-size:24px;font-weight:700;color:#15803d;margin-top:8px">$'+net.toFixed(2)+'</div></div>':'')+'<div style="margin-top:30px;padding-top:16px;border-top:1px solid #e5e5e5;font-size:11px;color:#aaa;text-align:center;line-height:1.6">Northern Star Support Services - Falaax Group Pty Ltd - ABN 22 671 393 070</div></div></body></html>';
   return {html:h};
 }
 function genPayslip(id) {
@@ -4789,6 +4791,7 @@ function fmtDate(d) {
 
 // Pay periods always end on a Sunday; wages actually land in the account
 // the following Friday. Returns that Friday as an ISO date (YYYY-MM-DD).
+// Only the PLANNED pay date: marking the run paid replaces it with the real one.
 function nextFriday(dateStr){
   var d = new Date(dateStr);
   var day = d.getDay(); // 0=Sun..6=Sat
@@ -9699,18 +9702,16 @@ async function fetchWiseTransfers() {
 }
 
 // ── Pay Run: Wise Status (Processed → Sent → Delivered) ──
-function getWiseStatusForPayRun(run) {
-  // If manually set already, use that
-  if(run.wise_status && run.wise_status !== 'pending') return run.wise_status;
-  if(!S.wiseTransfers||S.wiseTransfers.length===0) return 'pending';
+// The outbound Wise transfer that paid this run, or null.
+function findWiseTransferForPayRun(run) {
+  if(!S.wiseTransfers||S.wiseTransfers.length===0) return null;
 
   var netPay = +run.net_pay||0;
   var paidDate = run.paid_date||run.period_end||'';
-  if(!netPay||!paidDate) return 'pending';
+  if(!netPay||!paidDate) return null;
 
-  // Find matching outbound Wise transfer
   var emp = S.emps.find(function(e){ return e.id===run.employee_id; });
-  var match = S.wiseTransfers.find(function(t){
+  return S.wiseTransfers.find(function(t){
     if(t.direction!=='out') return false;   // 'unknown' sign is not a payout
     var tAmt = Math.abs(+(t.amount||t.targetAmount||0));
     var amtClose = Math.abs(tAmt - netPay) < 0.02;
@@ -9725,13 +9726,25 @@ function getWiseStatusForPayRun(run) {
       if(t.recipientName.toLowerCase().indexOf(empFirst) !== -1) return true;
     }
     return amtClose;
-  });
+  }) || null;
+}
 
+function getWiseStatusForPayRun(run) {
+  // If manually set already, use that
+  if(run.wise_status && run.wise_status !== 'pending') return run.wise_status;
+  var match = findWiseTransferForPayRun(run);
   if(match) {
     if(match.status==='COMPLETED'||match.status==='funds_converted') return 'delivered';
     return 'sent';
   }
   return 'pending';
+}
+
+// Re-read a run whose paid write changed no row (another tab may have paid it),
+// so this tab never shows a paid run with the planned date.
+async function reloadRunPaidState(run) {
+  var res = await sb2.from('pay_runs').select('status,paid_date').eq('id', run.id).maybeSingle();
+  if(res.data) Object.assign(run, { status: res.data.status, paid_date: res.data.paid_date });
 }
 
 async function syncPayRunWiseStatuses() {
@@ -9747,12 +9760,23 @@ async function syncPayRunWiseStatuses() {
       await sb2.from('pay_runs').update({wise_status:newStatus}).eq('id',run.id);
       // If delivered, also update main status
       if(newStatus === 'delivered' && run.status === 'processed') {
-        run.status = 'paid';
-        var paidRes = await sb2.from('pay_runs').update({status:'paid'}).eq('id',run.id).select('id');
+        // paid_date becomes the Melbourne day Wise paid it. It goes in the same
+        // write as the status because the payslip PDF prints it and can't be
+        // replaced. eq('status','processed') stops a stale tab changing the
+        // date of a run already paid.
+        var paidPatch = {status:'paid'};
+        var paidOn = wiseMelbDate(findWiseTransferForPayRun(run));
+        if(paidOn) paidPatch.paid_date = paidOn;
+        var paidRes = await sb2.from('pay_runs').update(paidPatch).eq('id',run.id).eq('status','processed').select('id');
         // Save the payslip PDF only once the paid write has really landed
         // (an RLS-filtered update returns no error and no rows).
-        if(paidRes.error || !paidRes.data || !paidRes.data.length) console.warn('[syncPayRunWiseStatuses] paid status not saved for run', run.id, paidRes.error && paidRes.error.message);
-        else queuePayslipSave(run);
+        if(paidRes.error || !paidRes.data || !paidRes.data.length) {
+          console.warn('[syncPayRunWiseStatuses] paid status not saved for run', run.id, paidRes.error && paidRes.error.message);
+          await reloadRunPaidState(run);
+        } else {
+          Object.assign(run, paidPatch);
+          queuePayslipSave(run);
+        }
       }
       updated++;
     }
@@ -9797,13 +9821,19 @@ async function reconcilePendingPayroll() {
 
   // Build a set of (amount, date) pairs already consumed by paid payroll rows
   // so we can skip Wise transfers that were used in a prior reconciliation.
-  var consumedPayrollSignatures = {};
+  // Rows are dated by Melbourne day, transfers carry the UTC day: a row with a
+  // wise_id uses its own transfer's UTC day, and a row marked paid by hand (no
+  // wise_id) is also compared by Melbourne day.
+  var consumedPayrollSignatures = {}, consumedByMelbDay = {}, utcDayByWiseId = {};
+  S.wiseTransfers.forEach(function(t){ utcDayByWiseId[wiseIdFull(t.id)] = t.date; });
   (S.tx||[]).forEach(function(t){
     var ref = t.reference||'';
     if(ref.indexOf('PAYROLL-') === 0 && ref.indexOf('PAYROLL-PENDING-') !== 0){
       // This is a reconciled payroll row — mark its amount+date as consumed
-      var sig = (Math.abs(+(t.amount_out||0))).toFixed(2) + '|' + (t.date||'').slice(0,10);
-      consumedPayrollSignatures[sig] = true;
+      var sigAmt = (Math.abs(+(t.amount_out||0))).toFixed(2) + '|';
+      var rowDay = (t.wise_id && utcDayByWiseId[t.wise_id]) || t.date || '';
+      consumedPayrollSignatures[sigAmt + rowDay.slice(0,10)] = true;
+      if(!t.wise_id) consumedByMelbDay[sigAmt + rowDay.slice(0,10)] = true;
     }
   });
 
@@ -9845,6 +9875,7 @@ async function reconcilePendingPayroll() {
       var tDateStr = (t.date||'').slice(0,10);
       var sig = tAmt.toFixed(2) + '|' + tDateStr;
       if(consumedPayrollSignatures[sig]) return false;
+      if(consumedByMelbDay[tAmt.toFixed(2) + '|' + wiseMelbDate(t)]) return false;
       return true;
     });
     if(!match) continue;
@@ -9860,7 +9891,8 @@ async function reconcilePendingPayroll() {
     var actualOut = Math.abs(+(match.amount || match.targetAmount || 0));
     var cleanRef  = 'PAYROLL-' + run.id.slice(0,8);
     var cleanDesc = (row.description||'').replace(' [pending]', '');
-    var matchedDate = (match.date || row.date || '').slice(0,10) || row.date;
+    // Same date as the payslip: a paid run's paid_date, else the Melbourne day.
+    var matchedDate = (run.status === 'paid' && run.paid_date) || wiseMelbDate(match) || row.date;
 
     var matchedMonth = MONTHS[new Date(matchedDate).getMonth()];
     var matchWid = wiseIdFull(match.id);
@@ -9872,6 +9904,9 @@ async function reconcilePendingPayroll() {
       date: matchedDate,
       month: matchedMonth
     }, matchWid);
+    // Another tab may have settled this row already: keep its date and amount.
+    var cur = await sb2.from('transactions').select('*').eq('id', row.id).maybeSingle();
+    if(cur.data && cur.data.reference !== row.reference) { Object.assign(row, cur.data); continue; }
     var upd = await updateTolerant('transactions', row.id, updPatch, ['wise_id']);
 
     if(!upd.error) {
@@ -9891,6 +9926,16 @@ async function reconcilePendingPayroll() {
   return reconciled;
 }
 
+// '' when s is a usable date paid for this run, else what is wrong with it.
+function paidDateProblem(s, run, today) {
+  var d = /^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(s + 'T00:00:00Z') : null;
+  if(!d || isNaN(d.getTime()) || d.toISOString().slice(0,10) !== s) return 'Date paid must be a real date, as YYYY-MM-DD';
+  if(s > today) return 'Date paid can\'t be in the future';
+  if(run.period_start && s < run.period_start) return 'Date paid can\'t be before the pay period starts';
+  return '';
+}
+function melbToday() { return wiseMelbDate({ when: new Date().toISOString(), date: tod() }); }
+
 // Manual override — let the user mark a single pay run as paid even if
 // auto-match hasn't fired (e.g. paid via a non-Wise channel).
 async function manualMarkPayrollPaid(runId) {
@@ -9901,37 +9946,60 @@ async function manualMarkPayrollPaid(runId) {
   });
   if(!pendingRow) { showToast('No pending cash book row found for this pay run', 'err'); return; }
   var netPay = +run.net_pay || 0;
-  if(!confirm('Mark this pay run as paid?\n\nThis will set the cash book entry to ' + fmt(netPay) + ' as money out and remove the pending tag.')) return;
-
-  setSync('saving');
-  var cleanRef  = 'PAYROLL-' + run.id.slice(0,8);
-  var cleanDesc = (pendingRow.description||'').replace(' [pending]', '');
-  var upd = await sb2.from('transactions').update({
-    amount_out: netPay,
-    reference:  cleanRef,
-    description: cleanDesc
-  }).eq('id', pendingRow.id);
-  if(upd.error) { setSync('error'); showToast(upd.error.message, 'err'); return; }
-  Object.assign(pendingRow, { amount_out: netPay, reference: cleanRef, description: cleanDesc });
-  // Advance the pay run itself, and save its payslip only once the paid write
-  // has really landed (an RLS-filtered update returns no error and no rows).
-  // eq('status','processed') keeps a second click from re-firing the save.
-  var paidSaved = true;
-  if(run.status === 'processed'){
-    var paidRes = await sb2.from('pay_runs').update({status:'paid'})
+  var ask = 'Mark this pay run as paid?\n\nThis will set the cash book entry to ' + fmt(netPay) + ' as money out and remove the pending tag.';
+  if(run.status === 'processed') {
+    var entered = prompt(ask + '\n\nDate paid (YYYY-MM-DD). This prints on the payslip:', melbToday());
+    if(entered === null) return;
+    entered = entered.trim();
+    var problem = paidDateProblem(entered, run, melbToday());
+    if(problem) { showToast(problem + '. Nothing was changed.', 'err'); return; }
+    setSync('saving');
+    // The pay run goes first, then the cash book copies its date. The payslip is
+    // saved only once the paid write has really landed (an RLS-filtered update
+    // returns no error and no rows). eq('status','processed') keeps a second
+    // click or tab from changing the date or re-firing the save.
+    var paidPatch = { status:'paid', paid_date: entered };
+    var paidRes = await sb2.from('pay_runs').update(paidPatch)
       .eq('id', run.id).eq('status', 'processed').select('id');
-    if(paidRes.error || !paidRes.data || !paidRes.data.length){
-      paidSaved = false;
-      console.warn('[manualMarkPayrollPaid] paid status not saved for run', run.id, paidRes.error && paidRes.error.message);
-    } else {
-      run.status = 'paid';
+    if(!paidRes.error && paidRes.data && paidRes.data.length) {
+      Object.assign(run, paidPatch);
       queuePayslipSave(run);
+    } else {
+      console.warn('[manualMarkPayrollPaid] paid status not saved for run', run.id, paidRes.error && paidRes.error.message);
+      await reloadRunPaidState(run);
+      if(run.status !== 'paid') {
+        setSync('error');
+        showToast('Pay run not marked as paid. Nothing was changed.', 'err');
+        return;
+      }
     }
+  } else {
+    // Already paid: its date is on the saved payslip, so only the cash book moves.
+    if(!confirm(ask)) return;
+    setSync('saving');
   }
-  setSync(paidSaved ? 'ok' : 'error');
+
+  var cashDate = run.paid_date || pendingRow.date;
+  var cashPatch = {
+    amount_out: netPay,
+    reference:  'PAYROLL-' + run.id.slice(0,8),
+    description: (pendingRow.description||'').replace(' [pending]', ''),
+    date: cashDate,
+    month: MONTHS[parseInt(String(cashDate).slice(5,7),10)-1]
+  };
+  // Only while the row is still pending: another tab may have settled it.
+  var upd = await sb2.from('transactions').update(cashPatch)
+    .eq('id', pendingRow.id).eq('reference', pendingRow.reference).select('id');
+  if(!upd.error && upd.data && upd.data.length) Object.assign(pendingRow, cashPatch);
+  else if(!upd.error) {
+    var cur = await sb2.from('transactions').select('*').eq('id', pendingRow.id).maybeSingle();
+    if(cur.data) Object.assign(pendingRow, cur.data);
+  }
+  var cashOk = pendingRow.reference === cashPatch.reference;
+  setSync(cashOk ? 'ok' : 'error');
   renderCB(); renderPR(); renderDash();
-  if(paidSaved) showToast('Pay run marked as paid', 'ok');
-  else showToast('Cash book updated, but pay run status not saved', 'err');
+  if(cashOk) showToast('Pay run marked as paid', 'ok');
+  else showToast('Pay run marked as paid, but the cash book was not updated. Click Mark as paid again.', 'err');
 }
 
 // ── Invoice Ledger ──
