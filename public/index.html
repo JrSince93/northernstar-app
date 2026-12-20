@@ -444,7 +444,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
   <!-- INVOICES (Invoice Ledger) -->
   <div class="page" id="page-invoices">
     <div class="section-header"><div class="section-title">Invoice Ledger</div>
-      <div style="display:flex;gap:8px"><button class="btn btn-outline btn-sm" onclick="checkWiseForInvoices()" style="border-color:#9fe870;color:#7ab648"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Check Wise payments</button></div>
+      <div style="display:flex;gap:8px"><button class="btn btn-outline btn-sm" onclick="checkWiseForInvoices()" style="border-color:#9fe870;color:#7ab648"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Check Wise payments</button><button class="btn btn-outline btn-sm" id="inv-add-ledger-btn" onclick="openManualLedgerEntry()" style="display:none;border-color:#6B2D7B;color:#bc8cff" title="Create a ledger entry without uploading a file">+ Add ledger entry</button></div>
     </div>
     <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr)">
       <div class="kpi"><div class="kpi-label">Total invoiced</div><div class="kpi-val purple" id="inv-total">--</div></div>
@@ -971,10 +971,12 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
 <!-- Invoice Ledger Confirm Modal (shown after uploading invoice to participant archive) -->
 <div id="m-inv-ledger" style="display:none"><div class="modal-bg" onclick="if(event.target===this)closeM('m-inv-ledger')"><div class="modal" style="width:480px">
   <div class="modal-title"><span style="color:var(--purple)">Create invoice ledger entry</span><button class="btn-icon" onclick="closeM('m-inv-ledger')">&#x2715;</button></div>
-  <div style="background:var(--purple-bg);border:1px solid rgba(188,140,255,.2);border-radius:var(--r);padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--purple);line-height:1.6">You uploaded an invoice to a participant's archive. Confirm the details below to track it in the invoice ledger. A cash book entry will be created automatically when payment is received on Wise.</div>
+  <div id="il-intro" style="background:var(--purple-bg);border:1px solid rgba(188,140,255,.2);border-radius:var(--r);padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--purple);line-height:1.6">You uploaded an invoice to a participant's archive. Confirm the details below to track it in the invoice ledger. A cash book entry will be created automatically when payment is received on Wise.</div>
+  <div id="il-file" style="display:none;font-size:11px;color:var(--text3);margin:-8px 0 12px"></div>
   <div class="form-grid">
     <div class="form-row">
-      <div class="field"><label>Participant</label><div id="il-participant" style="background:var(--bg4);border:1px solid var(--border2);border-radius:var(--r);padding:8px 12px;font-size:12px;color:var(--text)">--</div></div>
+      <div class="field"><label>Participant</label><div id="il-participant" style="background:var(--bg4);border:1px solid var(--border2);border-radius:var(--r);padding:8px 12px;font-size:12px;color:var(--text)">--</div>
+        <select id="il-participant-pick" style="display:none;width:100%" onchange="ilPickParticipant(this.value)"></select></div>
       <div class="field"><label>Invoice number</label><input type="text" id="il-invnum" placeholder="INV-20260414">
         <div id="il-invnum-lock" style="display:none;font-size:10px;margin-top:4px">
           <span id="il-invnum-linked" style="color:var(--text3)"></span>
@@ -993,14 +995,35 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
     </div>
   </div>
   <div id="il-source-row" style="display:none;background:var(--purple-bg);border:1px solid rgba(188,140,255,.2);border-radius:var(--r);padding:10px 14px;margin-top:12px">
-    <label style="font-size:10px;color:var(--purple);display:block;margin-bottom:6px">Which generated invoice is this? (more than one is awaiting attachment)</label>
-    <select id="il-source-pick" onchange="ilApplySource(this.value)" style="width:100%"></select>
+    <label id="il-source-label" for="il-source-pick" style="font-size:10px;color:var(--purple);display:block;margin-bottom:6px"></label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select id="il-source-pick" onchange="ilApplySource(this.value)" style="flex:1;min-width:0"></select>
+      <button class="btn btn-outline" id="il-dismiss-btn" onclick="ilDismissPending()" title="Take the selected invoice off the waiting list">Dismiss</button>
+    </div>
+    <div style="font-size:10px;color:var(--text3);margin-top:6px">Invoices leave this list 24 hours after they are generated.</div>
   </div>
+  <!-- Shown only when no generated invoice is the source (filename prefill or
+       manual entry), so a hand-entered row still gets a direct budget-line link. -->
+  <div id="il-bl-row" class="field" style="display:none;margin-top:12px"><label>Budget line</label>
+    <select id="il-bl-pick" onchange="ilPickBudgetLine(this.value)" style="width:100%"></select></div>
+  <div id="il-prefill-note" style="display:none;font-size:11px;color:var(--gold);margin-top:10px"></div>
+  <div id="il-error" style="display:none;font-size:12px;color:var(--out);background:rgba(248,81,73,.08);border:1px solid rgba(248,81,73,.3);border-radius:var(--r);padding:8px 12px;margin-top:12px"></div>
   <input type="hidden" id="il-budget-line-id">
   <input type="hidden" id="il-rate-card">
   <div class="modal-footer">
     <button class="btn btn-outline" onclick="closeM('m-inv-ledger')">Skip</button>
-    <button class="btn btn-primary" onclick="saveInvoiceLedgerEntry()" style="background:#6B2D7B">Create ledger entry</button>
+    <button class="btn btn-primary" id="il-save-btn" onclick="saveInvoiceLedgerEntry()" style="background:#6B2D7B">Create ledger entry</button>
+  </div>
+</div></div></div>
+
+<!-- Remove archive file: file only (default) or file + its ledger entry -->
+<div id="m-file-remove" style="display:none"><div class="modal-bg" onclick="if(event.target===this)ifrChoose(null)"><div class="modal" style="width:460px">
+  <div class="modal-title"><span>Remove invoice file</span><button class="btn-icon" onclick="ifrChoose(null)">&#x2715;</button></div>
+  <div id="ifr-body" style="font-size:12px;line-height:1.6;color:var(--text2)"></div>
+  <div class="modal-footer" style="flex-wrap:wrap;gap:8px">
+    <button class="btn btn-outline" onclick="ifrChoose(null)">Cancel</button>
+    <button class="btn btn-outline" id="ifr-both" style="display:none;border-color:var(--out);color:var(--out)" onclick="ifrChoose('both')">Remove file and ledger entry</button>
+    <button class="btn btn-primary" id="ifr-file" onclick="ifrChoose('file')">Remove file only</button>
   </div>
 </div></div></div>
 
@@ -8744,9 +8767,9 @@ function genNDISInvoice() {
   // Keep EVERY invoice generated this session, not just the newest: generating
   // Core then SIL before attaching either used to lose the first one's link.
   rememberPendingGenInvoice(ptId, pendingInv);
-  sb2.from('participants').update({pending_invoice:pendingInv}).eq('id',ptId).then(function(r){
-    if(!r.error){ pt.pending_invoice=pendingInv; S.participants=S.participants.map(function(p){ return p.id===ptId?Object.assign(p,{pending_invoice:pendingInv}):p; }); }
-  });
+  // Persist it in the participant's pending list (appended, keyed by ref) so it
+  // can still pre-fill the ledger after a reload or a later generation.
+  addPendingInvoice(pt, pendingInv);
   var invDate=new Date();
   var invDateStr=String(invDate.getDate()).padStart(2,'0')+'/'+String(invDate.getMonth()+1).padStart(2,'0')+'/'+invDate.getFullYear();
   var dueDate=new Date(invDate); dueDate.setDate(dueDate.getDate()+14);
@@ -8887,6 +8910,14 @@ function genMyPlaceCSV() {
   // comes back on payment remittances, so it must match BL_INV_PREFIXES for
   // the budget tracker's receipt attribution.
   var invNum = buildInvoiceRef(bl.rate_card||'core', periodEnd);
+  // A CSV-only claim (SIL via myplace) is an invoice too: record it as pending
+  // so "Add ledger entry" / a later upload can pre-fill from it. Same ref and
+  // same lines as the PDF, so "Both" leaves a single entry.
+  var csvPending = { invoice_ref:invNum, amount:+lines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2),
+    period_start:periodStart, period_end:periodEnd, generated_at:new Date().toISOString(), participant_name:pt.name,
+    budget_line_id:bl.id, rate_card:bl.rate_card||'core' };
+  rememberPendingGenInvoice(ptId, csvPending);
+  addPendingInvoice(pt, csvPending);
   // Section-header pseudo-lines (core_combined PDF dividers) never become claims
   var rows = lines.filter(function(l){ return !l.header; }).map(function(l){
     // Convert display date back to ISO: "DD/MM/YYYY" or range "DD/MM/YYYY–DD/MM/YYYY"
@@ -9056,29 +9087,23 @@ async function uploadInvoices(input, ptId) {
       S.participants = S.participants.map(function(p){ return p.id===ptId ? Object.assign(p, {invoice_files:invoiceFiles}) : p; });
       setSync('ok');
       renderParticipants();
-      showToast(uploaded+' invoice(s) uploaded','ok');
 
-      // Check if any uploaded file looks like an invoice — offer to create ledger entry
-      var isInvoice = uploadedFileNames.some(function(n){ var nl=n.toLowerCase(); return nl.indexOf('inv')!==-1||nl.indexOf('invoice')!==-1||nl.indexOf('ndis')!==-1||nl.indexOf('tax')!==-1; });
-      var hasPending = S._lastGenInvoice && S._lastGenInvoice.participantId === ptId;
-      if(!hasPending && pt.pending_invoice) hasPending = true;
-      if(isInvoice || hasPending) {
-        // Smart filename parsing: if we don't have a pending invoice already,
-        // try to pre-fill the modal from the filename
-        if(!hasPending) {
-          var parsed = parseInvoiceFilename(uploadedFileNames[uploadedFileNames.length-1]);
-          if(parsed) {
-            // Stash as a pseudo pending invoice so the modal picks it up
-            S._lastGenInvoice = {
-              participantId: ptId,
-              invoice_ref: parsed.invoiceRef||'',
-              amount: parsed.amount||0,
-              period_start: parsed.periodStart||'',
-              period_end: parsed.periodEnd||''
-            };
-          }
-        }
-        openInvoiceLedgerConfirm(ptId, pt.name);
+      // Offer a ledger entry for one uploaded file: the last that matches a
+      // waiting invoice, else the last that is named like an invoice. Anything
+      // else is just archived. A re-upload of a ledger invoice gets no form.
+      var waiting = ilPendingCandidates(ptId);
+      var looksInvoice = function(n){ var nl=n.toLowerCase(); return nl.indexOf('inv')!==-1||nl.indexOf('invoice')!==-1||nl.indexOf('ndis')!==-1||nl.indexOf('tax')!==-1; };
+      var newestFirst = uploadedFileNames.slice().reverse();
+      var formFile = newestFirst.find(function(n){ return ilMatchCandidate(waiting, n) !== -1; })
+        || newestFirst.find(looksInvoice) || '';
+      var already = ilLedgerRowsForFile(ptId, formFile);
+      if(already.length) {
+        showToast(uploaded+' invoice(s) uploaded — '+already[0].invoice_ref+' is already in the ledger ('+ilStatusLabel(already[0])+')','ok');
+      } else if(formFile) {
+        showToast(uploaded+' invoice(s) uploaded','ok');
+        openInvoiceLedgerConfirm(ptId, pt.name, { fileName:formFile });
+      } else {
+        showToast(uploaded+' invoice(s) uploaded','ok');
       }
     }
   }
@@ -9187,7 +9212,13 @@ async function deleteInvoiceFile(ptId, fileIndex) {
     return;
   }
 
-  if(!confirm('Remove "'+file.name+'" from archive?')) return;
+  // Ledger rows this file IS, matched by invoice ref in the filename only.
+  // The old extra match on invoice_date === upload date caught any entry saved
+  // the same day: removing a SIL upload deleted INV-CF-20261108's row on
+  // 2026-11-17. Paid rows can't get here (refused above), filtered anyway.
+  var linkedRows = ilLedgerRowsForFile(ptId, file.name).filter(function(inv){ return inv.status !== 'paid'; });
+  var choice = await askRemoveInvoiceFile(file.name, linkedRows);
+  if(!choice) return;
 
   // If stored in Supabase Storage, delete the file
   if(file.storage === 'supabase' && file.path){
@@ -9208,41 +9239,60 @@ async function deleteInvoiceFile(ptId, fileIndex) {
     setSync('ok');
     renderParticipants();
 
-    // Check for matching invoice ledger entries and remove them
-    var fname = (file.name||'').toLowerCase();
-    var matchedLedger = (S.invoiceLedger||[]).filter(function(inv){
-      // Match by participant + filename containing invoice ref
-      if(inv.participant_id !== ptId) return false;
-      var ref = (inv.invoice_ref||'').toLowerCase();
-      if(ref && fname.indexOf(ref) !== -1) return true;
-      // Also match by date proximity — if uploaded same day as ledger entry
-      if(inv.invoice_date === file.date) return true;
-      return false;
-    });
-
-    if(matchedLedger.length > 0) {
-      var removeIt = confirm('Also remove the invoice ledger entry for '+matchedLedger.map(function(m){return m.invoice_ref+' ('+fmt(m.amount)+')';}).join(', ')+'?\n\nThis will remove it from the Invoices page and KPIs.');
-      if(removeIt) {
-        for(var li=0; li<matchedLedger.length; li++) {
-          var entry = matchedLedger[li];
-          if(entry.id && entry.id.indexOf('local-')!==0) {
-            await sb2.from('invoice_ledger').delete().eq('id', entry.id);
-          }
-          S.invoiceLedger = S.invoiceLedger.filter(function(inv){ return inv.id !== entry.id; });
-        }
-        renderInvoices();
-        renderDash();
-        // Update dashboard KPI
-        var invKpi = eid('d-inv-out');
-        if(invKpi) {
-          var outAmt = getDashInvoiceOutstanding();
-          invKpi.textContent = outAmt > 0 ? fmt(outAmt) : '$0';
-          invKpi.style.color = outAmt > 0 ? 'var(--out)' : 'var(--in)';
-        }
-      }
+    if(choice !== 'both' || !linkedRows.length) {
+      showToast('File removed'+(linkedRows.length ? ' — ledger entry '+linkedRows.map(function(r){ return r.invoice_ref; }).join(', ')+' kept' : ''),'ok');
+      return;
     }
-    showToast('Invoice removed','ok');
+    var removed = [], failed = [];
+    for(var li=0; li<linkedRows.length; li++) {
+      var entry = linkedRows[li];
+      if(entry.id && String(entry.id).indexOf('local-')!==0) {
+        // .select() so an RLS-blocked delete (no error, zero rows) isn't
+        // reported as done.
+        var del = await sb2.from('invoice_ledger').delete().eq('id', entry.id).select('id');
+        if(del.error || !(del.data && del.data.length)) { failed.push(entry.invoice_ref); continue; }
+      }
+      removed.push(entry.invoice_ref);
+      S.invoiceLedger = S.invoiceLedger.filter(function(inv){ return inv.id !== entry.id; });
+    }
+    renderInvoices();
+    renderDash();
+    var invKpi = eid('d-inv-out');
+    if(invKpi) {
+      var outAmt = getDashInvoiceOutstanding();
+      invKpi.textContent = outAmt > 0 ? fmt(outAmt) : '$0';
+      invKpi.style.color = outAmt > 0 ? 'var(--out)' : 'var(--in)';
+    }
+    if(failed.length) showToast('File removed, but ledger entry '+failed.join(', ')+' could not be deleted','err');
+    else showToast('File and ledger entry '+removed.join(', ')+' removed','ok');
   }
+}
+
+// Remove-file dialog. Resolves 'file' (default), 'both', or null (cancel).
+var _ifrResolve = null;
+function askRemoveInvoiceFile(fileName, linkedRows) {
+  return new Promise(function(resolve){
+    _ifrResolve = resolve;
+    var esc = function(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\x22/g,'&quot;'); };
+    var html = 'Remove <b style="color:var(--text)">'+esc(fileName)+'</b> from the archive?';
+    if(linkedRows.length) {
+      html += '<div style="margin-top:12px;padding:10px 12px;border:1px solid rgba(210,153,34,.35);background:rgba(210,153,34,.08);border-radius:var(--r);color:var(--gold)">'
+        + linkedRows.map(function(r){
+            return '&ldquo;Remove file and ledger entry&rdquo; will also delete ledger entry <b>'+esc(r.invoice_ref)+'</b> ('+esc(ilStatusLabel(r))+', '+fmt(+r.amount||0)+').';
+          }).join('<br>')
+        + '<div style="margin-top:6px;color:var(--text2)">Re-uploading? Choose <b>Remove file only</b>: the ledger entry stays and the new upload is recognised.</div></div>';
+    }
+    eid('ifr-body').innerHTML = html;
+    eid('ifr-both').style.display = linkedRows.length ? '' : 'none';
+    eid('ifr-file').textContent = linkedRows.length ? 'Remove file only' : 'Remove file';
+    eid('m-file-remove').style.display = 'block';
+    setTimeout(function(){ var b = eid('ifr-file'); if(b) b.focus(); }, 0);
+  });
+}
+function ifrChoose(choice) {
+  eid('m-file-remove').style.display = 'none';
+  var r = _ifrResolve; _ifrResolve = null;
+  if(r) r(choice);
 }
 
 // ══════════════════════════════════════════════
@@ -10057,6 +10107,8 @@ async function manualMarkPayrollPaid(runId) {
 
 // ── Invoice Ledger ──
 function renderInvoices() {
+  var addBtn = eid('inv-add-ledger-btn');
+  if(addBtn) addBtn.style.display = canEditLedger() ? '' : 'none';
   var ledger = S.invoiceLedger||[];
   var totalInvoiced = ledger.reduce(function(s,i){ return s + (+i.amount||0); },0);
   var paid = ledger.filter(function(i){ return i.status==='paid'; });
@@ -10251,9 +10303,99 @@ async function updateTolerant(table, id, patch, optionalCols) {
   return writeTolerant(table, patch, optionalCols, function(p){ return sb2.from(table).update(p).eq('id', id).select(); });
 }
 
+// ── Pending invoices: generated, not yet in the ledger ──────────────────────
+// participants.pending_invoices (jsonb array, keyed by invoice_ref) holds every
+// generated invoice until its ledger row is saved, so generating Core Flex no
+// longer overwrites an un-attached SIL. The legacy single pending_invoice is
+// still written (= the newest) and still read, so older data and a database
+// without the new column keep working: writeTolerant drops only that column.
+//
+// Entries expire 24 hours after generation. Expiry is a filter on reading the
+// list: it never writes, and never touches invoice_ledger or invoice_files.
+// Expired entries leave the database the next time the list is saved.
+var PENDING_INVOICE_TTL_MS = 24*60*60*1000;
+function ilPendingExpired(p) {
+  var t = Date.parse(p && p.generated_at);
+  return !isNaN(t) && Date.now() - t >= PENDING_INVOICE_TTL_MS;
+}
+
+function canEditLedger(){ return S.role === 'admin' || S.role === 'office_manager'; }
+
+function ptPendingInvoices(pt) {
+  if(!pt) return [];
+  var list = Array.isArray(pt.pending_invoices) ? pt.pending_invoices.filter(Boolean) : [];
+  var legacy = pt.pending_invoice;
+  if(legacy && !list.some(function(p){ return ilSameRef(p.invoice_ref, legacy.invoice_ref); })) list.push(legacy);
+  return list.filter(function(p){ return !ilPendingExpired(p); }).sort(function(a,b){ return String(a.generated_at||'').localeCompare(String(b.generated_at||'')); });
+}
+
+function ilSameRef(a, b) { return !!a && !!b && String(a).trim().toUpperCase() === String(b).trim().toUpperCase(); }
+
+// Writes run one at a time, each sending the list as it stands when it runs,
+// so "Both" (PDF + CSV) or quick re-generations can't land out of order.
+var _pendingWriteQ = Promise.resolve();
+function queuePendingWrite(pt) {
+  var run = _pendingWriteQ.then(function(){
+    var list = ptPendingInvoices(pt);
+    var patch = { pending_invoices: list.length ? list : null, pending_invoice: list.length ? list[list.length-1] : null };
+    // select('id'), not '*': the row carries inline PDF archives (MBs).
+    return writeTolerant('participants', patch, ['pending_invoices'], function(p){
+      return sb2.from('participants').update(p).eq('id', pt.id).select('id');
+    }).then(function(res){
+      if(res.error || !(res.data && res.data.length)) {
+        console.warn('[pending invoices] not saved for '+pt.name+':', res.error ? res.error.message : 'no row updated');
+        return false;
+      }
+      return true;
+    });
+  });
+  _pendingWriteQ = run.catch(function(){ return false; });
+  return run;
+}
+
+function addPendingInvoice(pt, inv) {
+  if(!pt || !inv || !inv.invoice_ref) return Promise.resolve(false);
+  var list = ptPendingInvoices(pt).filter(function(p){ return !ilSameRef(p.invoice_ref, inv.invoice_ref); });
+  list.push(inv);
+  pt.pending_invoices = list;
+  pt.pending_invoice = inv;
+  return queuePendingWrite(pt).then(function(ok){
+    if(!ok) showToast(inv.invoice_ref+' generated, but its pending record did not save — after uploading, check the ledger entry by hand','err');
+    return ok;
+  });
+}
+
+function removePendingInvoice(pt, ref) {
+  if(!pt) return Promise.resolve(true);
+  var before = ptPendingInvoices(pt);
+  var list = before.filter(function(p){ return !ilSameRef(p.invoice_ref, ref); });
+  if(list.length === before.length) return Promise.resolve(true);
+  pt.pending_invoices = list;
+  pt.pending_invoice = list.length ? list[list.length-1] : null;
+  return queuePendingWrite(pt);
+}
+
+function ilLedgerHasRef(ptId, ref) {
+  return (S.invoiceLedger||[]).some(function(l){ return l.participant_id===ptId && ilSameRef(l.invoice_ref, ref); });
+}
+
+// Ledger rows a file IS: its invoice ref appears in the filename. Ref only —
+// never the upload date (see deleteInvoiceFile). Longest ref first.
+function ilLedgerRowsForFile(ptId, fileName) {
+  var fn = String(fileName||'').toUpperCase();
+  if(!fn) return [];
+  return (S.invoiceLedger||[]).filter(function(l){
+    var ref = String(l.invoice_ref||'').trim().toUpperCase();
+    return l.participant_id===ptId && ref.length >= 6 && fn.indexOf(ref) !== -1;
+  }).sort(function(a,b){ return String(b.invoice_ref).length - String(a.invoice_ref).length; });
+}
+
+function ilStatusLabel(row) {
+  return String((row && row.status) || 'awaiting_payment').replace(/_/g,' ');
+}
+
 // Every invoice generated this session, so a second generation can't silently
-// orphan the first one's budget-line link. Persisted pending_invoice on the
-// participant still holds only the newest (unchanged shape, back-compatible).
+// orphan the first one's budget-line link (also persisted: addPendingInvoice).
 function rememberPendingGenInvoice(ptId, pendingInv) {
   if(!S._pendingGenInvoices) S._pendingGenInvoices = [];
   var rec = Object.assign({participantId:ptId}, pendingInv);
@@ -10264,27 +10406,106 @@ function rememberPendingGenInvoice(ptId, pendingInv) {
   S._pendingGenInvoices.push(rec);
 }
 
-// Prefill candidates for the Ledger Confirm modal, oldest first.
+// Drop one invoice from this session's generations (logged or dismissed).
+function forgetGenInvoice(ptId, ref) {
+  if(S._lastGenInvoice && S._lastGenInvoice.participantId===ptId && ilSameRef(S._lastGenInvoice.invoice_ref, ref)) S._lastGenInvoice = null;
+  if(S._pendingGenInvoices) S._pendingGenInvoices = S._pendingGenInvoices.filter(function(c){
+    return !(c.participantId===ptId && ilSameRef(c.invoice_ref, ref));
+  });
+}
+
+// Prefill candidates for the Ledger Confirm modal, oldest first: the persisted
+// pending list plus this session's generations, one per invoice ref (newest
+// generation wins), minus any ref the ledger already holds for the participant.
 function ilPendingCandidates(ptId) {
-  var out = [], seen = {};
+  var byKey = {}, order = [];
   var add = function(src){
-    if(!src) return;
-    var key = (src.invoice_ref||'')+'|'+(src.budget_line_id||'')+'|'+(+src.amount||0);
-    if(seen[key]) return;
-    seen[key] = 1;
-    out.push(src);
+    if(!src || !src.invoice_ref || ilPendingExpired(src)) return;
+    if(ilLedgerHasRef(ptId, src.invoice_ref)) return;
+    var key = String(src.invoice_ref).trim().toUpperCase();
+    var prev = byKey[key];
+    if(!prev) { byKey[key] = src; order.push(key); }
+    else if(String(src.generated_at||'') > String(prev.generated_at||'')) byKey[key] = src;
   };
+  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
+  ptPendingInvoices(pt).forEach(add);
   (S._pendingGenInvoices||[]).forEach(function(p){ if(p.participantId===ptId) add(p); });
   if(S._lastGenInvoice && S._lastGenInvoice.participantId === ptId) add(S._lastGenInvoice);
-  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
-  if(pt && pt.pending_invoice) add(pt.pending_invoice);
-  return out;
+  return order.map(function(k){ return byKey[k]; })
+    .sort(function(a,b){ return String(a.generated_at||'').localeCompare(String(b.generated_at||'')); });
+}
+
+// Which waiting invoice an uploaded file IS: its ref appears in the filename
+// (the name the invoice page prints under). Ref only, or -1: an amount can
+// repeat every fortnight, and "the newest" would fill in the wrong invoice.
+function ilMatchCandidate(cands, fileName) {
+  var fn = String(fileName||'').toUpperCase(), best = -1, bestLen = 0;
+  cands.forEach(function(c,i){
+    var ref = String(c.invoice_ref||'').trim().toUpperCase();
+    if(ref && fn.indexOf(ref) !== -1 && ref.length > bestLen) { best = i; bestLen = ref.length; }
+  });
+  return best;
 }
 
 var _ilCandidates = [];
+var _ilFileName = '';
+var _ilManual = false;
+
+function ilBudgetLines(ptId) {
+  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
+  return ((pt && pt.budget_lines) || []).filter(function(b){ return b.active !== false; });
+}
+
+function ilPickBudgetLine(blId) {
+  var bl = ilBudgetLines(_ilParticipantId).find(function(b){ return b.id===blId; });
+  eid('il-budget-line-id').value = bl ? bl.id : '';
+  eid('il-rate-card').value = bl ? (bl.rate_card||'core') : '';
+}
+
+// No generated invoice as the source: fields typed by hand (or pre-filled from
+// the filename), with a visible budget-line picker so the row still links.
+function ilApplyManual() {
+  var invnum = eid('il-invnum');
+  var parsed = _ilFileName ? parseInvoiceFilename(_ilFileName) : null;
+  // Filename refs carry the participant suffix; keep only the ledger form.
+  var pRef = parsed && parsed.invoiceRef ? parsed.invoiceRef : '';
+  var fileRef = (String(_ilFileName||'').toUpperCase().match(/INV-(?:[A-Z]+-)?\d{8}/)||[])[0] || pRef;
+  invnum.value = fileRef || '';
+  eid('il-amount').value = parsed && parsed.amount ? parsed.amount.toFixed(2) : '';
+  eid('il-period-start').value = parsed && parsed.periodStart || '';
+  var ymd = (fileRef.match(/(\d{4})(\d{2})(\d{2})$/)||[]);
+  eid('il-period-end').value = (parsed && parsed.periodEnd) || (ymd.length ? ymd[1]+'-'+ymd[2]+'-'+ymd[3] : '');
+  invnum.readOnly = false;
+  var lock = eid('il-invnum-lock'); if(lock) lock.style.display = 'none';
+  // Budget line: the one whose ref prefix the ref carries, when exactly one does.
+  var lines = ilBudgetLines(_ilParticipantId);
+  var refUp = (fileRef||'').toUpperCase();
+  var owned = refUp ? lines.filter(function(b){ return blRefPrefixes(b).some(function(p){ return refUp.indexOf(p)===0 && refUp.length > p.length; }); }) : [];
+  var blPick = eid('il-bl-pick');
+  blPick.innerHTML = '<option value="">— none (attribute by reference) —</option>' + lines.map(function(b){
+    return '<option value="'+b.id+'">'+(b.name||'')+' ('+(BL_CARD_LABELS[b.rate_card||'core']||b.rate_card||'')+')</option>';
+  }).join('');
+  blPick.value = owned.length === 1 ? owned[0].id : (lines.length === 1 ? lines[0].id : '');
+  ilPickBudgetLine(blPick.value);
+  eid('il-bl-row').style.display = 'block';
+  var note = eid('il-prefill-note');
+  if(_ilFileName && (fileRef || (parsed && parsed.amount))) {
+    note.textContent = 'Pre-filled from the file name only — check the amount, dates and budget line against the PDF before saving.';
+    note.style.display = 'block';
+  } else {
+    note.style.display = 'none';
+  }
+}
 
 function ilApplySource(idx) {
-  var src = _ilCandidates[+idx];
+  idx = +idx;
+  var note = eid('il-prefill-note'); if(note) note.style.display = 'none';
+  var dis = eid('il-dismiss-btn'); dis.disabled = idx < 0; dis.style.opacity = idx < 0 ? '.4' : '';
+  if(idx < 0) { ilApplyManual(); return; }
+  eid('il-bl-row').style.display = 'none';
+  if(eid('il-invnum')) eid('il-invnum').readOnly = true;
+  var lockEl = eid('il-invnum-lock'); if(lockEl) lockEl.style.display = 'block';
+  var src = _ilCandidates[idx];
   if(!src) return;
   eid('il-invnum').value = src.invoice_ref||buildInvoiceRef(src.rate_card||'custom', src.period_end||'');
   eid('il-amount').value = (+src.amount||0).toFixed(2);
@@ -10298,6 +10519,29 @@ function ilApplySource(idx) {
     : 'No budget line linked \u2014 will attribute by reference';
 }
 
+// Take the selected waiting invoice off the list: one generated but never used.
+// Touches the waiting list only, never invoice_ledger or the uploaded files.
+async function ilDismissPending() {
+  var src = _ilCandidates[+eid('il-source-pick').value];
+  var pt = (S.participants||[]).find(function(p){ return p.id===_ilParticipantId; });
+  if(!src || !pt || _ilSaving || !canEditLedger()) return;
+  if(!confirm('Dismiss '+src.invoice_ref+' from the waiting list?\n\nOnly the reminder goes. No ledger entry or uploaded file is removed.')) return;
+  _ilSaving = true;   // shared with Save: the two must not run together
+  var ok = false;
+  try { ok = await removePendingInvoice(pt, src.invoice_ref); } catch(e) {}
+  finally { _ilSaving = false; }
+  if(!ok) {
+    // Not saved: put it back rather than have it reappear on reload.
+    pt.pending_invoices = ptPendingInvoices(pt).filter(function(p){ return !ilSameRef(p.invoice_ref, src.invoice_ref); }).concat([src]);
+    ilShowError(src.invoice_ref+' was NOT dismissed: the change did not save. Try again.');
+    return;
+  }
+  forgetGenInvoice(pt.id, src.invoice_ref);
+  showToast(src.invoice_ref+' dismissed from the waiting list','ok');
+  if(eid('m-inv-ledger').style.display==='block' && _ilParticipantId===pt.id)
+    openInvoiceLedgerConfirm(pt.id, pt.name, { fileName:_ilFileName, manual:_ilManual });
+}
+
 function ilUnlockInvnum() {
   var f = eid('il-invnum');
   if(f) { f.readOnly = false; f.focus(); }
@@ -10305,51 +10549,88 @@ function ilUnlockInvnum() {
   var warn = eid('il-invnum-warn'); if(warn) warn.style.display = 'block';
 }
 
-function openInvoiceLedgerConfirm(ptId, ptName) {
+// opts.fileName — the uploaded file this entry is for. A waiting invoice is
+//                 filled in only if the file matches it; otherwise the form
+//                 opens on hand entry with the list still offered;
+// opts.manual   \u2014 opened from "Add ledger entry": no upload, participant picker.
+function openInvoiceLedgerConfirm(ptId, ptName, opts) {
+  opts = opts || {};
   _ilParticipantId = ptId;
+  _ilFileName = opts.fileName || '';
+  _ilManual = !!opts.manual;
   eid('il-participant').textContent = ptName;
   eid('il-date').value = tod();
+  ilShowError('');
 
-  // Sources, oldest first: every invoice generated this session, then the
-  // persistent pending_invoice on the participant.
+  var ptPick = eid('il-participant-pick');
+  if(_ilManual) {
+    var pts = (S.participants||[]).filter(function(p){ return !p.archived_at; });
+    ptPick.innerHTML = pts.map(function(p){ return '<option value="'+p.id+'"'+(p.id===ptId?' selected':'')+'>'+p.name+'</option>'; }).join('');
+    ptPick.style.display = 'block';
+    eid('il-participant').style.display = 'none';
+  } else {
+    ptPick.style.display = 'none';
+    eid('il-participant').style.display = 'block';
+  }
+  eid('il-intro').textContent = _ilManual
+    ? 'Add an invoice to the ledger without uploading a file. Pick a generated invoice below if it is one, or enter the details from the invoice. A cash book entry is created automatically when payment is received on Wise.'
+    : 'You uploaded an invoice to a participant\'s archive. Confirm the details below to track it in the invoice ledger. A cash book entry will be created automatically when payment is received on Wise.';
+  var fileEl = eid('il-file');
+  fileEl.textContent = _ilFileName ? 'File: '+_ilFileName : '';
+  fileEl.style.display = _ilFileName ? 'block' : 'none';
+
+  // Sources, oldest first: persisted pending invoices + this session's.
   _ilCandidates = ilPendingCandidates(ptId);
 
-  var invnum = eid('il-invnum');
   var pick = eid('il-source-pick');
   var row = eid('il-source-row');
-  var lock = eid('il-invnum-lock');
   var warn = eid('il-invnum-warn');
   if(warn) warn.style.display = 'none';
 
   if(_ilCandidates.length) {
-    // Default to the newest, matching the previous single-slot behaviour.
-    var defIdx = _ilCandidates.length - 1;
-    if(pick) {
-      pick.innerHTML = _ilCandidates.map(function(c,i){
-        var label = (c.invoice_ref||'(no ref)')
-          + ' \u2014 ' + (BL_CARD_LABELS[c.rate_card||'core']||c.rate_card||'unlinked')
-          + ' \u2014 ' + fmt(+c.amount||0);
-        return '<option value="'+i+'"'+(i===defIdx?' selected':'')+'>'+label+'</option>';
-      }).join('');
-    }
-    if(row) row.style.display = _ilCandidates.length > 1 ? 'block' : 'none';
+    var defIdx = ilMatchCandidate(_ilCandidates, _ilFileName);
+    var one = _ilCandidates.length === 1;
+    eid('il-source-label').textContent = one
+      ? '1 generated invoice is waiting. Is this it?'
+      : _ilCandidates.length+' generated invoices are waiting. Which one is this?';
+    pick.innerHTML = _ilCandidates.map(function(c,i){
+      var label = (c.invoice_ref||'(no ref)')
+        + ' \u2014 ' + (BL_CARD_LABELS[c.rate_card||'core']||c.rate_card||'unlinked')
+        + ' \u2014 ' + fmt(+c.amount||0);
+      return '<option value="'+i+'"'+(i===defIdx?' selected':'')+'>'+label+'</option>';
+    }).join('') + '<option value="-1"'+(defIdx<0?' selected':'')+'>'+(one?'Not this one':'None of these')+' \u2014 enter details by hand</option>';
+    // Always shown now that "none of these" is an option, so an upload that
+    // isn't a pending invoice can't be filed under one silently.
+    row.style.display = 'block';
+    // Prefilled refs are read-only (ilApplySource): a hand-edit here is what
+    // used to break attribution. Still submits (readOnly, not disabled).
     ilApplySource(defIdx);
-    // Prefilled refs are read-only: a hand-edit here is what used to break
-    // attribution. Still submits (readOnly, not disabled).
-    if(invnum) invnum.readOnly = true;
-    if(lock) lock.style.display = 'block';
   } else {
-    if(row) row.style.display = 'none';
-    eid('il-invnum').value = '';
-    eid('il-amount').value = '';
-    eid('il-period-start').value = '';
-    eid('il-period-end').value = '';
-    eid('il-budget-line-id').value = '';
-    eid('il-rate-card').value = '';
-    if(invnum) invnum.readOnly = false;
-    if(lock) lock.style.display = 'none';
+    row.style.display = 'none';
+    ilApplySource(-1);
   }
   eid('m-inv-ledger').style.display = 'block';
+}
+
+function ilPickParticipant(ptId) {
+  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
+  if(pt) openInvoiceLedgerConfirm(pt.id, pt.name, { manual:true });
+}
+
+function openManualLedgerEntry() {
+  if(!canEditLedger()) { showToast('Only admin and office manager can add ledger entries','err'); return; }
+  var pts = (S.participants||[]).filter(function(p){ return !p.archived_at; });
+  if(!pts.length) { showToast('No participants loaded','err'); return; }
+  // Prefer a participant with something pending.
+  var first = pts.find(function(p){ return ilPendingCandidates(p.id).length; }) || pts[0];
+  openInvoiceLedgerConfirm(first.id, first.name, { manual:true });
+}
+
+function ilShowError(msg) {
+  var el = eid('il-error');
+  if(!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
 }
 
 // Minimum shape for a hand-typed reference: a known BL_INV_PREFIXES prefix
@@ -10364,7 +10645,25 @@ function ilRefLooksValid(ref) {
     .some(function(pfx){ return up.indexOf(pfx)===0 && /^\d{8}$/.test(up.slice(pfx.length)); });
 }
 
+var _ilSaving = false;
 async function saveInvoiceLedgerEntry() {
+  if(_ilSaving) return;   // double-click would insert the row twice
+  _ilSaving = true;
+  var btn = eid('il-save-btn');
+  if(btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try { await _saveInvoiceLedgerEntry(); }
+  finally {
+    _ilSaving = false;
+    if(btn) { btn.disabled = false; btn.textContent = 'Create ledger entry'; }
+  }
+}
+
+async function _saveInvoiceLedgerEntry() {
+  // Local shadow: every error toast in here is also shown inside the modal,
+  // which stays open on any failure.
+  var showToast = function(m, k){ if(k==='err') ilShowError(m); window.showToast(m, k); };
+  var dmy = function(d){ return String(d||'').split('-').reverse().join('/'); };
+  ilShowError('');
   var invRef = eid('il-invnum').value.trim();
   var amount = parseFloat(eid('il-amount').value);
   var invDate = eid('il-date').value;
@@ -10410,6 +10709,12 @@ async function saveInvoiceLedgerEntry() {
     return;
   }
 
+  // One ledger row per invoice: the table has no unique ref, so check here.
+  if(ilLedgerHasRef(_ilParticipantId, invRef)) {
+    showToast(invRef+' is already in the ledger for this participant — nothing saved','err');
+    return;
+  }
+
   var entry = {
     invoice_ref: invRef,
     participant_id: _ilParticipantId,
@@ -10425,39 +10730,37 @@ async function saveInvoiceLedgerEntry() {
 
   setSync('saving');
   var res = await insertTolerant('invoice_ledger', entry, ['budget_line_id','rate_card']);
-  if(res.error) {
-    console.warn('invoice_ledger table error:', res.error.message);
-    // Fallback local
-    entry.id = 'local-'+Date.now();
-    S.invoiceLedger.push(entry);
-    setSync('ok');
-    closeM('m-inv-ledger');
-    S._lastGenInvoice = null;
-    var ptF = (S.participants||[]).find(function(p){ return p.id===_ilParticipantId; });
-    if(ptF && ptF.pending_invoice) { ptF.pending_invoice = null; }
-    renderInvoices();renderDash();
-    showToast('Ledger entry created (local — create invoice_ledger table in Supabase to persist)','ok');
+  var row = res.data && res.data[0];
+  // Failure: no local stand-in row, modal stays open, pending invoice kept.
+  // (The old fallback faked a 'local-' row and closed the modal, so a failed
+  // save looked like a success and vanished on reload.)
+  if(res.error || !row || !row.id) {
+    setSync('error');
+    var why = res.error ? res.error.message : 'the database returned no row (permission?)';
+    console.warn('[invoice ledger] insert failed:', why);
+    showToast('Ledger entry NOT saved: '+why,'err');
     return;
   }
-  if(res.data&&res.data[0]) S.invoiceLedger.push(res.data[0]);
-  setSync('ok');
+  S.invoiceLedger.push(row);
+
+  // Confirm it is really there: read it back from the database.
+  var chk = await sb2.from('invoice_ledger').select('id,invoice_ref,amount,status').eq('id', row.id);
+  var inDb = !chk.error && chk.data && chk.data.length === 1;
+  var inState = (S.invoiceLedger||[]).some(function(l){ return l.id === row.id; });
+  setSync(inDb ? 'ok' : 'error');
   closeM('m-inv-ledger');
-  // Clear pending invoice data
-  S._lastGenInvoice = null;
-  if(S._pendingGenInvoices) S._pendingGenInvoices = S._pendingGenInvoices.filter(function(c){
-    return !(c.participantId===_ilParticipantId && c.invoice_ref===invRef);
-  });
+
+  // Clear only the invoice this entry was for.
+  forgetGenInvoice(_ilParticipantId, invRef);
   var pt2 = (S.participants||[]).find(function(p){ return p.id===_ilParticipantId; });
-  if(pt2 && pt2.pending_invoice) {
-    pt2.pending_invoice = null;
-    // supabase-js builders are lazy: without .then/await the request is never
-    // sent, which is why a confirmed invoice stayed in pending_invoice and was
-    // offered again after a reload.
-    sb2.from('participants').update({ pending_invoice: null }).eq('id', _ilParticipantId)
-      .then(function(r){ if(r.error) console.warn('[invoice ledger] could not clear pending_invoice:', r.error.message); });
-  }
+  removePendingInvoice(pt2, invRef).then(function(ok){
+    if(!ok) console.warn('[invoice ledger] '+invRef+' saved, but its pending record could not be cleared; it is hidden anyway because the ledger has it');
+  });
   renderInvoices();renderDash();
-  showToast('Invoice '+invRef+' added to ledger — awaiting payment','ok');
+  var desc = row.invoice_ref+' · '+fmt(+row.amount||0)+' · '+ilStatusLabel(row)
+    + (row.period_start && row.period_end ? ' · '+dmy(row.period_start)+'–'+dmy(row.period_end) : '');
+  if(inDb && inState) showToast('Saved to ledger: '+desc,'ok');
+  else showToast('Saved '+row.invoice_ref+', but it could not be read back — reload and check the Invoices page','err');
 }
 
 // ── Wise Payment Confirmation ──
