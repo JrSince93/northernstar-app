@@ -596,7 +596,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
     <div class="form-row"><div class="field"><label>Email</label><input type="email" id="e-email"></div><div class="field"><label>Phone</label><input type="text" id="e-phone" placeholder="04xx xxx xxx"></div></div>
     <div class="form-row"><div class="field"><label>Employment type</label><select id="e-etype"><option>Casual</option><option>Part-time</option><option>Full-time</option><option>Contractor</option><option>Employee-Director</option></select></div><div class="field"><label>Pay type</label><select id="e-ptype" onchange="togglePayTypeFields()"><option value="hourly">Hourly</option><option value="salary">Salary</option></select></div></div>
     <div class="form-row"><div class="field"><label id="e-rate-label">Weekday rate ($/hr)</label><input type="number" id="e-rate" placeholder="32.00" step="0.01" oninput="autoFillRates()"></div><div class="field"><label>Start date</label><input type="date" id="e-start"></div></div>
-    <div class="form-row" id="e-penalty-rates-row"><div class="field"><label style="color:#d29922">Saturday rate ($/hr)</label><input type="number" id="e-sat-rate" placeholder="auto 1.5x" step="0.01"></div><div class="field"><label style="color:#f85149">Sunday rate ($/hr)</label><input type="number" id="e-sun-rate" placeholder="auto 2x" step="0.01"></div><div class="field"><label style="color:#bc8cff">Public holiday ($/hr)</label><input type="number" id="e-ph-rate" placeholder="auto 2.25x" step="0.01"></div><div class="field"><label style="color:#6b21a8">Sleepover flat rate ($/shift)</label><input type="number" id="e-sleep-rate" placeholder="auto 58.69" step="0.01"></div></div>
+    <div class="form-row" id="e-penalty-rates-row"><div class="field"><label style="color:#d29922">Saturday rate ($/hr)</label><input type="number" id="e-sat-rate" placeholder="auto 1.5x" step="0.01"></div><div class="field"><label style="color:#f85149">Sunday rate ($/hr)</label><input type="number" id="e-sun-rate" placeholder="auto 2x" step="0.01"></div><div class="field"><label style="color:#bc8cff">Public holiday ($/hr)</label><input type="number" id="e-ph-rate" placeholder="auto 2.25x" step="0.01"><label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;text-transform:none;letter-spacing:0;color:var(--text2);cursor:pointer"><input type="checkbox" id="e-ph-on" onchange="syncPhRateField()"> Gets public holiday rate</label></div><div class="field"><label style="color:#6b21a8">Sleepover flat rate ($/shift)</label><input type="number" id="e-sleep-rate" placeholder="auto 58.69" step="0.01"></div></div>
     <div id="e-penalty-rates-help" style="font-size:10px;color:var(--text3);margin-top:-4px;margin-bottom:4px">Leave blank to auto-calculate from weekday rate (SCHADS Award)</div>
     <div class="form-row"><div class="field"><label>Tax File Number</label><input type="text" id="e-tfn" placeholder="123 456 789"></div><div class="field"><label>Super fund</label><input type="text" id="e-super" placeholder="AustralianSuper"></div></div>
     <div class="field"><label>ABN (if contractor)</label><input type="text" id="e-abn" placeholder="12 345 678 901"></div>    <div class="form-row"><div class="field"><label>BSB</label><input type="text" id="e-bsb" placeholder="062-000"></div><div class="field"><label>Account number</label><input type="text" id="e-acct" placeholder="12345678"></div></div>
@@ -606,7 +606,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
 <div id="m-pay" style="display:none"><div class="modal-bg" onclick="if(event.target===this)closeM('m-pay')"><div class="modal">
   <div class="modal-title">New pay run <button class="btn-icon" onclick="closeM('m-pay')">&#x2715;</button></div>
   <div class="form-grid">
-    <div class="field"><label>Employee</label><select id="pr-emp" onchange="togglePayRunFieldsForPayType();prApplyEmpTaxDefaults();calcPay();if(eid('pr-s').value)buildDayGrid(this.value,eid('pr-s').value,eid('pr-e').value)"></select></div>
+    <div class="field"><label>Employee</label><select id="pr-emp" onchange="togglePayRunFieldsForPayType();prApplyEmpTaxDefaults();prRefreshHolidayBox();calcPay();if(eid('pr-s').value)buildDayGrid(this.value,eid('pr-s').value,eid('pr-e').value)"></select></div>
     <div class="field">
       <label>Pay period</label>
       <div style="display:flex;align-items:center;gap:8px">
@@ -1992,7 +1992,7 @@ function openEmpModal(id){
   eid('e-name').value=e&&e.name||'';eid('e-role').value=e&&e.role||'';
   eid('e-email').value=e&&e.email||'';eid('e-phone').value=e&&e.phone||'';
   eid('e-tfn').value=e&&e.tax_file_number||'';eid('e-super').value=e&&e.super_fund||'';
-  eid('e-bsb').value=e&&e.bank_bsb||'';eid('e-acct').value=e&&e.bank_account||'';eid('e-abn').value=e&&e.abn||'';eid('e-sat-rate').value=e&&e.sat_rate||'';eid('e-sun-rate').value=e&&e.sun_rate||'';eid('e-ph-rate').value=e&&e.ph_rate||'';
+  eid('e-bsb').value=e&&e.bank_bsb||'';eid('e-acct').value=e&&e.bank_account||'';eid('e-abn').value=e&&e.abn||'';eid('e-sat-rate').value=e&&e.sat_rate||'';eid('e-sun-rate').value=e&&e.sun_rate||'';eid('e-ph-rate').value=e&&e.ph_rate||'';eid('e-ph-on').checked=empGetsPhRate(e);
   eid('e-sleep-rate').value=e&&e.sleepover_flat_rate||'';
   eid('e-rate').value=e&&e.pay_rate||'';eid('e-start').value=e&&e.start_date||tod();
   eid('e-etype').value=e&&e.employment_type||'Casual';
@@ -2014,18 +2014,27 @@ function togglePayTypeFields(){
     eid('e-sat-rate').value='';
     eid('e-sun-rate').value='';
     eid('e-ph-rate').value='';
+    eid('e-ph-on').checked=false;
   }else{
     label.textContent='Weekday rate ($/hr)';
     rate.placeholder='32.00';
     row.style.display='';
     help.style.display='';
   }
+  syncPhRateField();
+}
+// Unticked greys the holiday rate out but keeps the number: saveEmp still
+// writes it, because payslips of old runs without stored rates read it.
+function syncPhRateField(){
+  var f=eid('e-ph-rate'),on=eid('e-ph-on').checked;
+  f.disabled=!on;
+  f.style.opacity=on?'':'0.4';
 }
 async function saveEmp(){
   // Sanitize all free-text fields against invisible Unicode (bidi marks,
   // ZWSP, BOM) that ride along when pasting from PDFs/Word. These are
   // invisible everywhere but break TFN/ABN/BSB validation downstream.
-  var row={name:stripInvisibles(eid('e-name').value),role:stripInvisibles(eid('e-role').value),email:stripInvisibles(eid('e-email').value),phone:stripInvisibles(eid('e-phone').value),employment_type:eid('e-etype').value,pay_type:eid('e-ptype').value,pay_rate:parseFloat(eid('e-rate').value)||0,start_date:eid('e-start').value||null,tax_file_number:stripInvisibles(eid('e-tfn').value),super_fund:stripInvisibles(eid('e-super').value),bank_bsb:stripInvisibles(eid('e-bsb').value),bank_account:stripInvisibles(eid('e-acct').value),abn:stripInvisibles(eid('e-abn').value),sat_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-sat-rate').value)||null),sun_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-sun-rate').value)||null),ph_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-ph-rate').value)||null),sleepover_flat_rate:parseFloat(eid('e-sleep-rate').value)||null,active:true};
+  var row={name:stripInvisibles(eid('e-name').value),role:stripInvisibles(eid('e-role').value),email:stripInvisibles(eid('e-email').value),phone:stripInvisibles(eid('e-phone').value),employment_type:eid('e-etype').value,pay_type:eid('e-ptype').value,pay_rate:parseFloat(eid('e-rate').value)||0,start_date:eid('e-start').value||null,tax_file_number:stripInvisibles(eid('e-tfn').value),super_fund:stripInvisibles(eid('e-super').value),bank_bsb:stripInvisibles(eid('e-bsb').value),bank_account:stripInvisibles(eid('e-acct').value),abn:stripInvisibles(eid('e-abn').value),sat_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-sat-rate').value)||null),sun_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-sun-rate').value)||null),ph_rate:eid('e-ptype').value==='salary'?null:(parseFloat(eid('e-ph-rate').value)||null),gets_ph_rate:eid('e-ptype').value!=='salary'&&eid('e-ph-on').checked,sleepover_flat_rate:parseFloat(eid('e-sleep-rate').value)||null,active:true};
   if(!row.name){showToast('Name required','err');return;}
   setSync('saving');
   var res;
@@ -2099,8 +2108,24 @@ function prApplyEmpTaxDefaults(){
   eid('pr-payg-on').checked=!isContractor;
   eid('pr-super-on').checked=!isContractor;
 }
+// Worker changed: drop the previous worker's holiday hours and rate, then
+// rebuild the box for the new one.
+function prRefreshHolidayBox(){
+  eid('pr-hol-hrs').value='';
+  eid('pr-hol-rate').value='';
+  if(eid('pr-hol-notice')) eid('pr-hol-notice').textContent='';
+  checkPeriodHolidays();
+}
 function checkPeriodHolidays(){
   var s=eid('pr-s').value, e=eid('pr-e').value;
+  // Worker not on the holiday rate: no box, no holiday hours.
+  var holEmp=S.emps.find(function(x){return x.id===eid('pr-emp').value;});
+  if(!empGetsPhRate(holEmp)){
+    eid('pr-holiday-box').style.display='none';
+    eid('pr-hol-hrs').value='';
+    eid('pr-hol-rate').value='';
+    return;
+  }
   if(!s||!e){eid('pr-holiday-box').style.display='none';return;}
 
   // Find holiday dates in period
@@ -2186,9 +2211,9 @@ function getHoursByDayType(empId, periodStart, periodEnd) {
   var start = new Date(parseInt(ps[0]), parseInt(ps[1])-1, parseInt(ps[2]));
   var end   = new Date(parseInt(pe[0]), parseInt(pe[1])-1, parseInt(pe[2]));
   var cur = new Date(start);
+  var emp = (S.emps||[]).find(function(e){ return e.id===empId; });
   while(cur <= end){
-    var ds = fmtDate(cur);
-    if(VIC_HOLIDAYS[ds]){ cur.setDate(cur.getDate()+1); continue; }
+    if(wageDayType(emp, cur)==='holiday'){ cur.setDate(cur.getDate()+1); continue; }
     var dayName = DAYS[cur.getDay()];
     var hrs = scheduled[dayName]||0;
     if(cur.getDay()===6){ result.saturday += hrs; if(hrs>0)result.satDays++; }
@@ -2271,7 +2296,8 @@ function calcPay(){
   var empType=opt?opt.dataset.type:'hourly';
   var rateOvr=parseFloat(eid('pr-rate').value)||0;
   var baseRate=rateOvr||empRate;
-  var holHrs=parseFloat(eid('pr-hol-hrs').value)||0;
+  // Holiday hours count only for a worker on the holiday rate.
+  var holHrs=empGetsPhRate(S.emps.find(function(e){return e.id===empId;}))?(parseFloat(eid('pr-hol-hrs').value)||0):0;
   var holRate=parseFloat(eid('pr-hol-rate').value)||(baseRate*2.25);
   var periodStart=eid('pr-s').value, periodEnd=eid('pr-e').value;
   var paygOn=eid('pr-payg-on').checked;
@@ -2553,6 +2579,10 @@ async function savePayRun(){
     if(!dayBreakdown) dayBreakdown=[];
     dayBreakdown.push({type:'travel_meta',km:prTravelKm,rate:EMPLOYEE_TRAVEL_KM_RATE,amount:+(prTravelKm*EMPLOYEE_TRAVEL_KM_RATE).toFixed(2)});
   }
+  // Typed hours with no days ticked: the payslip rebuilds its days from the
+  // roster, so record that this worker wasn't on the holiday rate. Runs without
+  // this marker (all older ones) keep rendering as before.
+  if(!dayBreakdown && empType!=='salary' && !empGetsPhRate(emp2)) dayBreakdown=[{type:'ph_meta',gets_ph_rate:false}];
   if(dayBreakdown) insertRow.day_breakdown=dayBreakdown;
   var res=await sb2.from('pay_runs').insert(insertRow).select();
   // If the day_breakdown column doesn't exist yet, retry without it. Run this
@@ -4215,15 +4245,16 @@ function buildPayslipHtml(run) {
         // also render (that would double-display the same pay).
         perShiftSleep = run.day_breakdown.some(function(d){ return d && d.flat_amt!=null && d.worked; });
       }
-      if(Array.isArray(run.day_breakdown) && run.day_breakdown.length>0){
+      if(Array.isArray(run.day_breakdown) && run.day_breakdown.length>0 && !isPhMetaOnly(run.day_breakdown)){
         var fmtDmy=function(ds){var dt=new Date(ds);return String(dt.getDate()).padStart(2,'0')+'/'+String(dt.getMonth()+1).padStart(2,'0')+'/'+dt.getFullYear();};
         run.day_breakdown.forEach(function(d, dIdx){
           if(d.type==='sleepover_meta'||d.type==='import_meta') return; // handled separately below
           if(!d.worked) return; // unticked days don't appear on paystub
-          var ds=d.date, isH=!!VIC_HOLIDAYS[ds];
-          // Manual entries carry an operator-chosen day type (and its rate);
-          // a holiday date typed as weekday must not print as Public Holiday.
-          if(d.manual && d.type!=='holiday') isH=false;
+          // The saved day type is what was paid: a holiday date paid as a
+          // weekday (worker not on the holiday rate, or a manual entry typed
+          // that way) must not print as Public Holiday. The calendar decides
+          // only for a row with no saved type.
+          var ds=d.date, isH=d.type?d.type==='holiday':!!VIC_HOLIDAYS[ds];
           var shiftLabel = d.shift_label || '';
           if(!shiftLabel && d.block_id){
             var bl = (S.scheduleBlocks||[]).find(function(b){ return b.id===d.block_id; });
@@ -4261,7 +4292,7 @@ function buildPayslipHtml(run) {
           }
           if(d.shift_kind==='sleepover'||d.isSleep) return; // legacy rows: rendered via the sleepover allowance rows, not as hourly lines
           var rate, rType;
-          if(d.type==='holiday' || isH){ rate=phr; rType='Public Holiday'; }
+          if(isH){ rate=phr; rType='Public Holiday'; }
           else if(d.type==='saturday'){ rate=sr; rType='Saturday'; }
           else if(d.type==='sunday'){ rate=ur; rType='Sunday'; }
           else { rate=br; rType='Weekday'; }
@@ -4288,9 +4319,11 @@ function buildPayslipHtml(run) {
       } else {
         // Legacy fallback: reconstruct from current roster for old pay runs
         // that don't have day_breakdown saved.
+        // ph_meta marks a run whose worker wasn't on the holiday rate.
+        var noPh=isPhMetaOnly(run.day_breakdown) && run.day_breakdown[0].gets_ph_rate===false;
         var rbd={Sun:0,Mon:0,Tue:0,Wed:0,Thu:0,Fri:0,Sat:0};
         if(S.participants){S.participants.forEach(function(p){if(!p.assigned_workers||p.assigned_workers.indexOf(emp.id)===-1)return;var wr=(p.roster||{})[emp.id]||{};Object.keys(wr).forEach(function(d){rbd[d]+=parseFloat(wr[d]||0);});});}
-        var cur=new Date(st);while(cur<=en){var ds=fmtDate(cur),dow=cur.getDay(),dn=DN[dow],hrs=rbd[dn]||7.5;var isH=!!VIC_HOLIDAYS[ds];var rate,rType;if(isH){rate=phr;rType='Public Holiday';}else if(dow===6){rate=sr;rType='Saturday';}else if(dow===0){rate=ur;rType='Sunday';}else{rate=br;rType='Weekday';}var amt=+(hrs*rate).toFixed(2);var dStr=String(cur.getDate()).padStart(2,'0')+'/'+String(cur.getMonth()+1).padStart(2,'0')+'/'+cur.getFullYear();dayLines.push({date:dStr,day:dn.slice(0,3),hrs:hrs,rate:rate,type:rType,amt:amt,hol:isH?VIC_HOLIDAYS[ds]:null});cur.setDate(cur.getDate()+1);}
+        var cur=new Date(st);while(cur<=en){var ds=fmtDate(cur),dow=cur.getDay(),dn=DN[dow],hrs=rbd[dn]||7.5;var isH=!noPh&&!!VIC_HOLIDAYS[ds];var rate,rType;if(isH){rate=phr;rType='Public Holiday';}else if(dow===6){rate=sr;rType='Saturday';}else if(dow===0){rate=ur;rType='Sunday';}else{rate=br;rType='Weekday';}var amt=+(hrs*rate).toFixed(2);var dStr=String(cur.getDate()).padStart(2,'0')+'/'+String(cur.getMonth()+1).padStart(2,'0')+'/'+cur.getFullYear();dayLines.push({date:dStr,day:dn.slice(0,3),hrs:hrs,rate:rate,type:rType,amt:amt,hol:isH?VIC_HOLIDAYS[ds]:null});cur.setDate(cur.getDate()+1);}
       }
     }
   }
@@ -5791,7 +5824,7 @@ function computeSleepoverSplitForDate(block, emp, date){
   if(activeHrs<=0 && isOvernightScheduleBlock(block)) activeHrs = parseFloat(block.active_hours)||0;
   var activeDay = sleepoverActiveSegmentDay(date, block.start_time, block.end_time, activeHrs,
                                             block.active_start, block.active_end);
-  var activeType = getDayTypeForDate(activeDay);
+  var activeType = wageDayType(emp, activeDay);
   var activeRate = getEmployeeDayRate(emp, activeType);
   var activeAmt = +(activeHrs*activeRate).toFixed(2);
   return {flatAmt:flatAmt, activeHrs:activeHrs, activeRate:activeRate, activeAmt:activeAmt,
@@ -5908,6 +5941,22 @@ function getEmployeeDayRate(emp, dayType){
   return base;
 }
 
+// ── THE public-holiday rule for wages ──
+// employees.gets_ph_rate ("Gets public holiday rate" on the profile) decides
+// whether a worker's pay sees public holidays at all. Ticked: a holiday is
+// day type 'holiday' (ph_rate, or 2.25x when blank). Not ticked: the day of the
+// week alone decides. Every wage path asks wageDayType; don't test VIC_HOLIDAYS
+// directly in pay code. NDIS invoicing never calls this: it bills the price
+// guide's public holiday rate whatever the worker is paid.
+function empGetsPhRate(emp){ return !!emp && emp.gets_ph_rate===true; }
+function wageDayType(emp, date){
+  var t = getDayTypeForDate(date);
+  if(t!=='holiday' || empGetsPhRate(emp)) return t;
+  var d = date.getDay();
+  return d===6 ? 'saturday' : d===0 ? 'sunday' : 'weekday';
+}
+
+// Calendar day type. Pay code must use wageDayType above instead.
 function getDayTypeForDate(date){
   if(!date) return 'weekday';
   var ds = fmtDate(date);
@@ -5943,9 +5992,9 @@ function getScheduleHoursForEmployee(empId, periodStart, periodEnd){
   var end = new Date(parseInt(pe[0]), parseInt(pe[1])-1, parseInt(pe[2]));
   var DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   var cur = new Date(start);
+  var emp = (S.emps||[]).find(function(e){ return e.id===empId; });
   while(cur <= end){
-    var ds = fmtDate(cur);
-    if(VIC_HOLIDAYS[ds]){ cur.setDate(cur.getDate()+1); continue; }
+    if(wageDayType(emp, cur)==='holiday'){ cur.setDate(cur.getDate()+1); continue; }
     var dayName = DAYS[cur.getDay()];
     S.participants.forEach(function(p){
       if(!p.assigned_workers || p.assigned_workers.indexOf(empId) === -1) return;
@@ -7245,9 +7294,12 @@ function getDowIndexFromRow(row){
   return null;
 }
 
+// day_breakdown holding only savePayRun's ph_meta marker, i.e. no saved days.
+function isPhMetaOnly(db){ return Array.isArray(db) && db.length===1 && !!db[0] && db[0].type==='ph_meta'; }
 function getLastPayRunShiftPattern(empId){
   var rows = (S.runs||[]).filter(function(r){
-    return r && r.employee_id===empId && Array.isArray(r.day_breakdown) && r.day_breakdown.length>0;
+    return r && r.employee_id===empId && Array.isArray(r.day_breakdown) && r.day_breakdown.length>0
+      && !isPhMetaOnly(r.day_breakdown);
   });
   if(!rows.length) return {};
   rows.sort(function(a,b){ return String(b.period_end||'').localeCompare(String(a.period_end||'')); });
@@ -7273,7 +7325,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
   var lastPattern = empId ? getLastPayRunShiftPattern(empId) : {};
   var html='',cur=new Date(start),idx=0;
   while(cur<=end){
-    var ds=fmtDate(cur),dow=cur.getDay(),isHol=!!VIC_HOLIDAYS[ds],isWk=dow===0||dow===6;
+    var ds=fmtDate(cur),dow=cur.getDay(),isHol=wageDayType(emp,cur)==='holiday',isWk=dow===0||dow===6;
     var blocks = empId ? getScheduleStartBlocksForEmployeeOnDate(empId, cur) : [];
     var bg=isHol?'rgba(248,81,73,0.15)':isWk?'rgba(210,153,34,0.1)':'rgba(88,166,255,0.06)';
     var bc=isHol?'#f85149':isWk?'#d29922':'var(--border2)';
@@ -7292,7 +7344,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
         if(split.activeHours) splitSummary.push(parseFloat(split.activeHours).toFixed(1)+'h active');
       }
       var activeMins = (split.activeHours || 0) * 60;
-      var cType = getDayTypeForDate(cur);
+      var cType = wageDayType(emp, cur);
       var payAmt = 0;
       var lineLabel = '';
       var soData = '';
@@ -7334,7 +7386,7 @@ function buildDayGrid(empId, periodStart, periodEnd) {
         + '</div>'
         + '</label>';
     }).join('') : '<div style="font-size:11px;color:var(--text3)">No shifts</div>';
-    dayCards += prManualCardHtml(ds, DS[dow], dow, getDayTypeForDate(cur));
+    dayCards += prManualCardHtml(ds, DS[dow], dow, wageDayType(emp, cur), empGetsPhRate(emp));
 
     html+='<div style="background:'+bg+';border:1px solid '+bc+';border-radius:6px;padding:8px;min-height:220px">'
       +'<div style="font-size:10px;font-weight:700;color:'+(isHol?'#f85149':isWk?'var(--gold)':'var(--text2)')+'">'+lbl+'</div>'
@@ -7381,8 +7433,9 @@ function prDayToggle(){
 // employee's own day rate (getEmployeeDayRate); the Rate override box is
 // ignored, as it is for grid cards. Over 5h pays 30 min less (unpaid lunch).
 function prManualOn(){ var t=eid('pr-manual-on'); return !!(t&&t.checked); }
-function prManualCardHtml(ds, dowLbl, dowIdx, autoType){
-  var types=[['weekday','Weekday'],['saturday','Saturday'],['sunday','Sunday'],['holiday','Public holiday']];
+function prManualCardHtml(ds, dowLbl, dowIdx, autoType, getsPh){
+  var types=[['weekday','Weekday'],['saturday','Saturday'],['sunday','Sunday']];
+  if(getsPh) types.push(['holiday','Public holiday']);
   var opts=types.map(function(t){ return '<option value="'+t[0]+'"'+(t[0]===autoType?' selected':'')+'>'+t[1]+'</option>'; }).join('');
   var inp='width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--border2);color:var(--text);border-radius:var(--r);padding:4px 6px;font-size:11px;margin-top:4px';
   return '<div class="pr-manual-card" style="display:'+(prManualOn()?'block':'none')+';border:1px dashed var(--border2);border-radius:var(--r);padding:6px;margin-top:6px">'
@@ -11383,9 +11436,10 @@ async function runTsParse(files){
   },400);
 }
 
-// Day-type chip: returns {label, color} for a YYYY-MM-DD date string
-function tsDayType(dateStr){
-  if(VIC_HOLIDAYS[dateStr])return{label:'PH',name:VIC_HOLIDAYS[dateStr],bg:'rgba(188,140,255,.2)',col:'#bc8cff'};
+// Day-type chip: returns {label, color} for a YYYY-MM-DD date string, as THIS
+// employee is paid (see wageDayType)
+function tsDayType(dateStr,emp){
+  if(VIC_HOLIDAYS[dateStr]&&empGetsPhRate(emp))return{label:'PH',name:VIC_HOLIDAYS[dateStr],bg:'rgba(188,140,255,.2)',col:'#bc8cff'};
   var p=dateStr.split('-');var d=new Date(parseInt(p[0]),parseInt(p[1])-1,parseInt(p[2]));
   var dow=d.getDay();
   if(dow===6)return{label:'Sat',name:null,bg:'rgba(59,130,246,.15)',col:'#60a5fa'};
@@ -11394,7 +11448,8 @@ function tsDayType(dateStr){
 }
 
 // Compute per-employee hour/sleepover totals from included shifts
-function tsTotals(shifts){
+function tsErEmp(er){return (S.emps||[]).find(function(e){return e.id===er.empMatch.employee_id;});}
+function tsTotals(shifts,emp){
   // Buckets hold PAID hours: an ordinary shift over 5h loses its 30 min unpaid
   // lunch from the bucket of its own start date. breakMins/breakShifts let the
   // review card and Stage 3 show why paid hours sit below the clock window.
@@ -11405,7 +11460,7 @@ function tsTotals(shifts){
     var brk=unpaidBreakMinsFor(s.duration);
     var paid=paidHrsAfterBreak(s.duration);
     if(brk>0){tot.breakMins+=brk;tot.breakShifts++;}
-    var dt=tsDayType(s.date);
+    var dt=tsDayType(s.date,emp);
     if(dt.label==='PH')tot.ph+=paid;
     else if(dt.label==='Sat')tot.sat+=paid;
     else if(dt.label==='Sun')tot.sun+=paid;
@@ -11511,7 +11566,7 @@ function renderTsEmpCard(er,idx){
 
   if(!shiftRows)shiftRows='<tr><td colspan="8" style="padding:10px;text-align:center;color:var(--text3);font-size:12px">No shifts parsed</td></tr>';
 
-  var tot=tsTotals(er.shifts||[]);
+  var tot=tsTotals(er.shifts||[],tsErEmp(er));
   var footer='Wkday <b>'+tot.wd.toFixed(1)+'h</b> · Sat <b>'+tot.sat.toFixed(1)+'h</b>'
     +' · Sun <b>'+tot.sun.toFixed(1)+'h</b> · PH <b>'+tot.ph.toFixed(1)+'h</b>'
     +' · Sleepovers <b>'+tot.sleep+'</b>'
@@ -11584,7 +11639,7 @@ function tsSetEmployee(erIdx,empId,normName){
 }
 
 function renderTsShiftRow(er,idx,s,si){
-  var dt=tsDayType(s.date);
+  var dt=tsDayType(s.date,tsErEmp(er));
   var dayChip='<span style="background:'+dt.bg+';color:'+dt.col+';font-size:10px;font-weight:700;border-radius:8px;padding:2px 6px">'+dt.label+'</span>';
   // Format date: "Wed 15 Jul"
   var dp=s.date.split('-');var dateD=new Date(+dp[0],+dp[1]-1,+dp[2]);
@@ -11976,7 +12031,7 @@ function tsComputeSleepoverPay(shifts, emp){
       ?sleepoverActiveSegmentDay(startDay,s['in'],s.out,activeHrs,
                                  block?block.active_start:null, block?block.active_end:null)
       :null;
-    var activeType=activeDay?getDayTypeForDate(activeDay):'weekday';
+    var activeType=activeDay?wageDayType(emp,activeDay):'weekday';
     var activeRate=getEmployeeDayRate(emp,activeType);
     var activeAmt=+(activeHrs*activeRate).toFixed(2);
     flatSum+=flatAmt;activeSum+=activeAmt;
@@ -12022,7 +12077,7 @@ function tsPriceRun(emp, includedShifts){
     // Unpaid lunch: over 5 clock hours pays 30 min less, at this shift's rate.
     var breakMins=unpaidBreakMinsFor(clockHrs);
     var hrs=paidHrsAfterBreak(clockHrs);
-    var dayType=TS_DAY_TYPE_BY_LABEL[tsDayType(s.date).label]||'weekday';
+    var dayType=TS_DAY_TYPE_BY_LABEL[tsDayType(s.date,emp).label]||'weekday';
     var rate=getEmployeeDayRate(emp,dayType);
     var amt=+(hrs*rate).toFixed(2);
     lines.push({date:s.date,dayType:dayType,kind:'ordinary',hrs:+hrs,rate:rate,amt:amt,
@@ -12089,7 +12144,7 @@ function renderTsStage3(){
     if(!includedShifts.length)return;
     priceable++;
 
-    var tot=tsTotals(includedShifts);
+    var tot=tsTotals(includedShifts,emp);
     var totalHrs=tot.wd+tot.sat+tot.sun+tot.ph;
 
     // Same pricing call tsCreatePayRuns makes, so this figure IS the gross_pay
@@ -12231,7 +12286,7 @@ async function tsCreatePayRuns(){
     var included=(er.shifts||[]).filter(function(s){return s.included!==false;});
     if(!included.length)continue;
 
-    var tot=tsTotals(included);
+    var tot=tsTotals(included,emp);
 
     // Pricing lives entirely in tsPriceRun — the same call Stage 3 made, so the
     // figure the operator approved is the gross_pay inserted below. Ordinary
@@ -12255,7 +12310,7 @@ async function tsCreatePayRuns(){
 
     // Build day_breakdown — one entry per included shift + sleepover_meta + travel_meta + import_meta
     var dayBreakdown=included.map(function(s){
-      var dtObj=tsDayType(s.date);
+      var dtObj=tsDayType(s.date,emp);
       var isSleep=s.shiftKind==='sleepover';
       var blockName=s.shiftTypeId?(S.scheduleBlocks||[]).reduce(function(a,t){return t.id===s.shiftTypeId?t.name:a;},''):'';
       var row={
