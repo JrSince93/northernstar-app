@@ -178,6 +178,13 @@ Entry: "Import timesheets" button on the Participants page → modal (`openTsImp
 ## Payroll
 
 - **Public holidays in wages are per worker.** `wageDayType(emp,date)` is the single rule, used by both the timesheet import and manual pay runs. With `employees.gets_ph_rate` true, a holiday pays `ph_rate` (2.25x base when blank). With it false, the day of the week alone decides the rate. New workers start unticked. `getDayTypeForDate` is the calendar day type only, so don't price wages from it. NDIS invoicing reads `VIC_HOLIDAYS` directly and must never read `gets_ph_rate`. A typed-hours run for an unticked worker with no ticked days saves `day_breakdown:[{type:'ph_meta',gets_ph_rate:false}]`, so its payslip keeps the rule it was paid under; older runs have no marker and render as before.
+- **Unpaid lunch (wages only).** An ordinary (non-sleepover) shift of **more than 5 clock hours** pays **30 minutes less**, at that shift's own day rate. It is judged per shift, never per day. Exactly 5.00h gets nothing, because the comparison is in whole minutes. Sleepovers are exempt; they stay flat allowance + active hours. The rule lives only in `UNPAID_BREAK_THRESHOLD_HRS = 5`, `UNPAID_BREAK_MINS = 30`, `unpaidBreakMinsFor` and `paidHrsAfterBreak` (~lines 1190–1206). Change it there or not at all. It is applied in:
+  - pay-run day grid, schedule-block cards (`buildDayGrid`, ~line 7412)
+  - pay-run manual entry cards (`prManualUpdate`, ~line 7512)
+  - holiday-hours estimate from schedule blocks (`checkPeriodHolidays`, ~line 2214)
+  - timesheet import: totals (`tsTotals`, ~line 12006), review display (~line 12245) and pricing (`tsPriceRun`, ~line 12624)
+
+  Saved runs keep paid hours in `hrs`, with `clock_hrs` and `unpaid_break_mins` beside them on the `day_breakdown` row (~lines 2598, 12887). The payslip prints "Xh less 30 min unpaid lunch" from those fields (~line 4349). NDIS invoicing never reads this rule.
 - `paygCalc(annualisedGross)` — ATO tax tables for PAYG withholding.
 - Pay calculation (`calcPay`-style logic ~line 1900+) handles weekday/Sat/Sun/PH hours, sleepover shifts (flat allowance × shifts + active OT), and super via `getSuperRate(periodEnd)`.
 - Pay run lifecycle: insert with `status:'processed'`, `wise_status:'pending'`; `syncPayRunWiseStatuses` advances `wise_status` when the matching Wise transfer settles; `reconcilePendingPayroll` writes settled runs into the cash book (pending runs land with `amount_out=0`), skipping Wise transfers already used in a prior reconciliation.
