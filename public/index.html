@@ -914,11 +914,15 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
   <div class="form-grid">
     <div class="form-row">
       <div class="field"><label>Participant</label><select id="ndis-inv-pt" onchange="ndisInvLoadBudgetLines()"></select></div>
-      <div class="field"><label>Budget line</label><select id="ndis-inv-bl" onchange="ndisInvApplyBudgetLineDefaults()"></select></div>
+      <div class="field"><label>Budget line</label><select id="ndis-inv-bl" onchange="ndisInvApplyBudgetLineDefaults();ndisInvPeriodNote()"></select></div>
     </div>
     <div class="form-row">
       <div class="field"><label>Service period start</label><input type="date" id="ndis-inv-start" onchange="ndisInvPeriodChanged()"></div>
       <div class="field"><label>Service period end</label><input type="date" id="ndis-inv-end" onchange="ndisInvPeriodChanged()"></div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:10px;margin:-4px 0 10px">
+      <button type="button" class="btn btn-outline" id="ndis-inv-cal-btn" onclick="openInvPeriodCalendar()" style="white-space:nowrap">&#x1F4C5; Pick fortnight</button>
+      <div id="ndis-inv-period-note" style="display:none;font-size:11px;color:var(--text3);line-height:1.5;white-space:pre-line;padding-top:2px"></div>
     </div>
     <!-- Dynamic hour inputs — populated by ndisInvApplyBudgetLineDefaults() -->
     <div id="ndis-inv-hrs-section"></div>
@@ -967,6 +971,24 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
     <button id="ndis-inv-gen-btn" class="btn btn-primary" onclick="toggleInvGenChoice()" style="background:#6B2D7B">Generate&hellip;</button>
   </div>
 </div></div></div>
+
+<!-- Invoice period calendar: the pay-run fortnight cycle (getPayPeriodForDate) -->
+<div id="ndis-cal-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:300;align-items:center;justify-content:center" onclick="if(event.target===this)closeInvPeriodCalendar()">
+  <div style="background:var(--bg3);border:1px solid var(--border2);border-radius:var(--r2);padding:24px;width:400px;max-width:calc(100vw - 40px)">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      <div style="font-size:16px;font-weight:600;color:var(--text)">Select service fortnight</div>
+      <button class="btn-icon" onclick="closeInvPeriodCalendar()">&#x2715;</button>
+    </div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:14px">Same Mon&ndash;Sun fortnights as the pay run. Click a day to use its fortnight. &#10003; = already in the ledger for this budget line &nbsp;&#8226;&nbsp; <span style="color:#f85149;font-weight:600">Red = VIC public holiday</span></div>
+    <div id="nical-summary" style="text-align:center;padding:9px 14px;border-radius:var(--r);border:1px solid var(--border2);background:var(--bg4);font-size:13px;font-weight:600;margin-bottom:14px"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+      <button class="btn-icon" onclick="nicalMonth(-1)">&#8249;</button>
+      <div id="nical-month-label" style="font-size:13px;font-weight:600;color:var(--text)"></div>
+      <button class="btn-icon" onclick="nicalMonth(1)">&#8250;</button>
+    </div>
+    <div id="nical-grid"></div>
+  </div>
+</div>
 
 <!-- Invoice Ledger Confirm Modal (shown after uploading invoice to participant archive) -->
 <div id="m-inv-ledger" style="display:none"><div class="modal-bg" onclick="if(event.target===this)ilCancel()"><div class="modal" style="width:480px">
@@ -8030,12 +8052,9 @@ function openNDISInvoiceModal() {
     return '<option value="'+p.id+'">'+p.name+(p.ndis_number?' ('+p.ndis_number+')':'')+'</option>';
   }).join('');
   eid('ndis-inv-pt').innerHTML = ptHtml;
-  var today2 = new Date();
-  var dayOff = (today2.getDay()+6)%7;
-  var lastMon = new Date(today2); lastMon.setDate(today2.getDate()-dayOff-7);
-  var lastSun = new Date(lastMon); lastSun.setDate(lastMon.getDate()+6);
-  eid('ndis-inv-start').value = fmtDate(lastMon);
-  eid('ndis-inv-end').value = fmtDate(lastSun);
+  // Dates start blank: pick a fortnight from the calendar or type them.
+  eid('ndis-inv-start').value = '';
+  eid('ndis-inv-end').value = '';
   ndisInvLoadBudgetLines();
   toggleInvGenChoice(false);
   eid('m-ndis-inv').style.display = 'block';
@@ -8052,12 +8071,160 @@ function toggleInvGenChoice(force){
   btn.style.display=show?'none':'';
 }
 
+// ── Service period: pay-run fortnights, ledger marks, warning ────────────────
+// Dates are never filled automatically: the operator picks a fortnight in the
+// calendar (getPayPeriodForDate / getPayPeriodStartEnd, the pay run's cycle,
+// used as they are) or types them. The ledger is only read to mark logged
+// fortnights and to warn on Generate about a gap or overlap.
+function ndisInvSelectedLine(){
+  var pt = (S.participants||[]).find(function(p){ return p.id===eid('ndis-inv-pt').value; });
+  var active = pt ? (pt.budget_lines||[]).filter(function(x){ return x.active!==false; }) : [];
+  var bl = active[parseInt(eid('ndis-inv-bl').value)];
+  return pt && bl ? { pt:pt, bl:bl } : null;
+}
+
+// Ledger invoices of one budget line: rows linked to it, plus unlinked rows
+// whose reference is the line's prefix + an 8-digit date. With a single
+// active line every unlinked row is its, as attributeReceiptsToLines treats
+// receipts (Abdi's INV-2026xxxx rows predate the INV-CF- prefix).
+function ndisInvLineLedger(pt, bl){
+  var pfx = blRefPrefixes(bl).map(function(p){ return p.toUpperCase(); });
+  var single = (pt.budget_lines||[]).filter(function(x){ return x.active!==false; }).length === 1;
+  var out = [];
+  (S.invoiceLedger||[]).forEach(function(r){
+    if(!(r.participant_id===pt.id || (!r.participant_id && r.participant_name===pt.name))) return;
+    var ref = String(r.invoice_ref||'').trim().toUpperCase();
+    var mine = r.budget_line_id ? r.budget_line_id===bl.id
+      : single || pfx.some(function(p){ return ref.indexOf(p)===0 && /^\d{8}$/.test(ref.slice(p.length)); });
+    if(!mine) return;
+    var m = ref.match(/(\d{4})(\d{2})(\d{2})$/);
+    var end = r.period_end || (m ? m[1]+'-'+m[2]+'-'+m[3] : '');
+    if(end) out.push({ ref:r.invoice_ref, start:r.period_start||end, end:end });
+  });
+  return out.sort(function(a,b){ return a.end < b.end ? -1 : a.end > b.end ? 1 : 0; });
+}
+function ndisInvLastLedger(pt, bl){ var l = ndisInvLineLedger(pt, bl); return l.length ? l[l.length-1] : null; }
+
+function ndisInvDmy(d){ return String(d||'').split('-').reverse().join('/'); }
+
+// Gold outline on an empty date, so the one still to choose stands out.
+function ndisInvMarkDates(){
+  ['ndis-inv-start','ndis-inv-end'].forEach(function(id){
+    var el = eid(id); if(el) el.style.boxShadow = el.value ? '' : '0 0 0 2px var(--gold)';
+  });
+}
+
+// Note under the dates: invoices of this line generated but not yet logged.
+function ndisInvPeriodNote(){
+  var note = eid('ndis-inv-period-note');
+  ndisInvMarkDates();
+  if(!note) return;
+  var sel = ndisInvSelectedLine();
+  var lines = [];
+  if(sel) ilPendingCandidates(sel.pt.id).forEach(function(c){
+    if(c.budget_line_id!==sel.bl.id || c.removed_at) return;
+    lines.push(c.invoice_ref+' ('+ndisInvDmy(c.period_start)+' to '+ndisInvDmy(c.period_end)+') was generated but is not in the ledger yet.');
+  });
+  note.textContent = lines.join('\n');
+  note.style.display = lines.length ? 'block' : 'none';
+}
+
+var nicalSel = null, nicalYear, nicalMon;
+function openInvPeriodCalendar(){
+  var today = new Date();
+  // Highlight the fortnight already in the boxes if it is a cycle fortnight,
+  // else the last completed one (as the pay run does).
+  var ps = eid('ndis-inv-start').value, pe = eid('ndis-inv-end').value;
+  nicalSel = getPayPeriodForDate(today) - 1;
+  if(ps && pe) {
+    var p = ps.split('-'), idx = getPayPeriodForDate(new Date(+p[0], +p[1]-1, +p[2]));
+    var se = getPayPeriodStartEnd(idx);
+    if(fmtDate(se.start)===ps && fmtDate(se.end)===pe) nicalSel = idx;
+  }
+  var showEnd = getPayPeriodStartEnd(nicalSel).end;
+  nicalYear = showEnd.getFullYear(); nicalMon = showEnd.getMonth();
+  eid('ndis-cal-modal').style.display = 'flex';
+  renderInvPeriodCalendar();
+}
+function closeInvPeriodCalendar(){ eid('ndis-cal-modal').style.display = 'none'; }
+function nicalMonth(step){
+  nicalMon += step;
+  if(nicalMon < 0){ nicalMon = 11; nicalYear--; }
+  if(nicalMon > 11){ nicalMon = 0; nicalYear++; }
+  renderInvPeriodCalendar();
+}
+// Ledger invoice covering a date, for the line selected in the invoice form.
+function nicalLogged(ds, logged){
+  for(var i=0;i<logged.length;i++) if(logged[i].start<=ds && ds<=logged[i].end) return logged[i];
+  return null;
+}
+function renderInvPeriodCalendar(){
+  var months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  eid('nical-month-label').textContent = months[nicalMon]+' '+nicalYear;
+  var sel = ndisInvSelectedLine();
+  var logged = sel ? ndisInvLineLedger(sel.pt, sel.bl) : [];
+  var today = fmtDate(new Date());
+  var firstDay = new Date(nicalYear, nicalMon, 1).getDay();
+  var daysIn = new Date(nicalYear, nicalMon+1, 0).getDate();
+  var html = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:6px">'
+    + ['Su','Mo','Tu','We','Th','Fr','Sa'].map(function(d){ return '<div style="text-align:center;font-size:10px;font-weight:600;color:var(--text3);padding:4px 0">'+d+'</div>'; }).join('')
+    + '</div><div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px">';
+  for(var i=0;i<firstDay;i++) html += '<div></div>';
+  for(var day=1; day<=daysIn; day++){
+    var d = new Date(nicalYear, nicalMon, day), ds = fmtDate(d);
+    var pIdx = getPayPeriodForDate(d), even = pIdx%2===0;
+    var hol = VIC_HOLIDAYS[ds], isSel = pIdx===nicalSel, inv = nicalLogged(ds, logged);
+    var bg = isSel ? (even?'#1a3554':'#1a3d2e') : hol ? 'rgba(248,81,73,0.12)' : (even?'rgba(88,166,255,0.07)':'rgba(63,185,80,0.07)');
+    var color = isSel ? (even?'#58a6ff':'#3fb950') : hol ? '#f85149' : (even?'#4a8fd4':'#35a048');
+    var border = isSel ? '1px solid '+(even?'#58a6ff':'#3fb950') : hol ? '1px solid rgba(248,81,73,0.35)' : '1px solid transparent';
+    if(ds===today && !isSel) border = '1px solid var(--gold)';
+    var title = [hol ? hol+' (VIC)' : '', inv ? inv.ref+' is in the ledger' : ''].filter(Boolean).join(' \u2022 ');
+    html += '<div data-date="'+ds+'" onclick="nicalPick('+pIdx+')"'+(title?' title="'+title+'"':'')
+      + ' style="position:relative;text-align:center;padding:7px 2px;border-radius:6px;cursor:pointer;background:'+bg+';color:'+color+';border:'+border+';font-size:12px;font-weight:'+(isSel||hol?'700':'400')+'">'
+      + day + (inv ? '<span style="position:absolute;top:0;right:3px;font-size:9px;color:var(--in)">&#10003;</span>' : '') + '</div>';
+  }
+  eid('nical-grid').innerHTML = html + '</div>';
+  var p = getPayPeriodStartEnd(nicalSel);
+  var selInv = nicalLogged(fmtDate(p.start), logged) || nicalLogged(fmtDate(p.end), logged);
+  var sum = eid('nical-summary');
+  sum.textContent = fmtDisplay(p.start)+'  to  '+fmtDisplay(p.end) + (selInv ? '  \u2713 '+selInv.ref : '');
+  sum.style.color = (nicalSel%2===0) ? '#58a6ff' : '#3fb950';
+}
+// One click: that fortnight fills both dates and the calendar closes.
+function nicalPick(pIdx){
+  var p = getPayPeriodStartEnd(pIdx);
+  eid('ndis-inv-start').value = fmtDate(p.start);
+  eid('ndis-inv-end').value = fmtDate(p.end);
+  closeInvPeriodCalendar();
+  ndisInvPeriodChanged();
+}
+
+// One confirmation when the period doesn't follow on from the last ledger
+// invoice for this line. Only warns: never changes the dates.
+function ndisInvPeriodOk(){
+  var sel = ndisInvSelectedLine();
+  var ps = eid('ndis-inv-start').value, pe = eid('ndis-inv-end').value;
+  if(!sel || !ps || !pe) return true;   // the generators report these themselves
+  var last = ndisInvLastLedger(sel.pt, sel.bl);
+  if(!last) return true;
+  var next = ctAddDay(last.end, 1);
+  if(ps === next) return true;
+  var days = function(a, b){ return Math.round((Date.parse(b+'T00:00:00Z') - Date.parse(a+'T00:00:00Z'))/864e5); };
+  var msg = ps < next
+    ? 'This invoice starts '+ndisInvDmy(ps)+', but '+last.ref+' already covers up to '+ndisInvDmy(last.end)+'. '
+      + (days(ps, pe < last.end ? pe : last.end)+1)+' day(s) would be billed twice.'
+    : 'This invoice starts '+ndisInvDmy(ps)+', but '+last.ref+' ended '+ndisInvDmy(last.end)+'. '
+      + days(next, ps)+' day(s) between them would not be invoiced.';
+  return confirm(msg+'\n\nGenerate anyway?');
+}
+
 function invGenerate(kind){
   toggleInvGenChoice(false);
   if(ndisInvCombinedHasNoCore()){
     showToast('No Core hours — untick Employment and generate a separate Employment invoice instead.','err');
     return;
   }
+  if(!ndisInvPeriodOk()) return;
   if(!ndisInvDoubleBillOk()) return;
   if(kind==='pdf'||kind==='both') genNDISInvoice();
   if(kind==='csv'||kind==='both') genMyPlaceCSV();
@@ -8102,6 +8269,7 @@ function ndisInvLoadBudgetLines() {
   // Populate sleepover section from participant schedule blocks
   ndisInvPopulateSleepover(pt);
   ndisInvApplyBudgetLineDefaults();
+  ndisInvPeriodNote();
 }
 
 function ndisInvPopulateSleepover(pt) {
@@ -8300,6 +8468,11 @@ function iiOvrReadout(prefix){
 // Service period changed: rebuild every field's holiday rows. Touched values
 // live in _iiOvr keyed by date, so a date still in range keeps its value.
 function ndisInvPeriodChanged(){
+  ndisInvMarkDates();
+  // "Shifts in period (auto-counted)" follows the dates. It used to be counted
+  // only when the participant was picked, from whatever dates were showing then
+  // (the default week), so a fortnight kept a one-week count.
+  calcNdisInvSleepCount();
   ['ii-hrs','ii-hrs-0107','ii-hrs-0125'].forEach(iiOvrRender);
 }
 
@@ -8348,6 +8521,10 @@ function ndisInvApplyBudgetLineDefaults() {
   // line's own sleepover row, else the NDIS_SLEEPOVER_SHIFT_RATE fallback.
   var slRow = blRate(bl, 'sleepover');
   if(eid('ii-sleep-flat-rate')) eid('ii-sleep-flat-rate').textContent = Number(slRow ? slRow.rate : NDIS_SLEEPOVER_SHIFT_RATE).toFixed(2);
+  // "Include sleepover shifts" starts unticked on Core-CP/ASC: sleepovers are
+  // claimed on SIL, and the box defaulting on put them on both. Every other
+  // line keeps it ticked. Re-applied on each line change.
+  if(eid('ii-sleep-enabled')) eid('ii-sleep-enabled').checked = !(bl && bl.rate_card==='core_combined');
   if(!bl){ eid('ndis-inv-hrs-section').innerHTML=''; eid('ndis-inv-info').innerHTML='Select a budget line above.'; return; }
   eid('ndis-inv-km').value = (bl.travel&&bl.travel.km!=null)?bl.travel.km:14;
   eid('ndis-inv-travelmin').value = (bl.travel&&bl.travel.labour_min!=null)?bl.travel.labour_min:10;
