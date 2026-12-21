@@ -3188,15 +3188,14 @@ function collectNDISReceiptsForParticipant(pt) {
     var amt = +inv.payment_amount || +inv.amount || 0;
     if(amt <= 0) return;
     var ref = (inv.invoice_ref||'').trim();
-    // COMBINED INVOICE SPLIT GOES HERE (blocked on the 18 Nov ledger work):
-    // a row carrying line_splits becomes one receipt per budget line. See
-    // ndisInvAddCombinedLines. Until then a combined Core-CP/ASC + Employment
-    // invoice credits its single budget_line_id (CORE-CP/ASC) in full.
+    // line_items rides along so attributeReceiptsToLines can split a combined
+    // invoice. It stays ONE receipt here: this total is also used elsewhere.
     var entry = {
       date: date,
       amount: amt,
       reference: ref,
       budget_line_id: inv.budget_line_id || null,
+      line_items: Array.isArray(inv.line_items) ? inv.line_items : null,
       source: 'ledger',
       description: 'Invoice ' + (ref||'—') + ' paid',
       payment_source: inv.payment_source || '—'
@@ -3488,21 +3487,32 @@ function blRefPrefixes(bl){
 // the specific ones. With a single tracked line every receipt goes to it \u2014
 // preserving the previous pooled behaviour exactly. Anything unmatched on a
 // multi-line participant lands in `unattributed` (shown, never counted).
+// A combined invoice (line items on 2+ budget lines) is split first: see
+// splitReceiptByLineItems.
 function attributeReceiptsToLines(pt, lines){
   var receipts = collectNDISReceiptsForParticipant(pt);
   var byLineId = {};
   lines.forEach(function(bl){ byLineId[bl.id] = []; });
   if(lines.length === 1){
     byLineId[lines[0].id] = receipts;
-    return { byLineId: byLineId, unattributed: [] };
+    return { byLineId: byLineId, unattributed: [], extraShares: 0 };
   }
   var matchers = [];
   lines.forEach(function(bl){
     blRefPrefixes(bl).forEach(function(p){ matchers.push({ id: bl.id, prefix: p }); });
   });
   matchers.sort(function(a,b){ return b.prefix.length - a.prefix.length; });
-  var unattributed = [];
+  var unattributed = [], extraShares = 0;
   receipts.forEach(function(r){
+    var shares = splitReceiptByLineItems(r, lines);
+    if(shares) {
+      extraShares += shares.length - 1; // still one payment in the receipt count
+      shares.forEach(function(s){
+        if(s.budget_line_id) byLineId[s.budget_line_id].push(s);
+        else unattributed.push(s);
+      });
+      return;
+    }
     // Direct link wins: anything generated through the app since the
     // budget-line-linking migration carries the line id end to end, so no
     // text matching is involved. Prefix matching is only for receipts
@@ -3516,7 +3526,47 @@ function attributeReceiptsToLines(pt, lines){
     if(hit) byLineId[hit.id].push(r);
     else unattributed.push(r);
   });
-  return { byLineId: byLineId, unattributed: unattributed };
+  return { byLineId: byLineId, unattributed: unattributed, extraShares: extraShares };
+}
+
+// Splits one receipt across budget lines by its invoice's line items. Each
+// item belongs to the line it was billed from (budget_line_id), else to the
+// only tracked line whose rates carry its support item code. Returns null when
+// there is nothing to split (no line items, or all on one line), and the
+// receipt then takes the ordinary path untouched. Otherwise returns shares
+// summing to the cent to the payment; budget_line_id null = Unattributed.
+//   Payment within $1 of the line items: split in proportion.
+//   Further out: not split, the whole receipt is Unattributed, never guessed.
+var SPLIT_TOLERANCE_CENTS = 100;
+function splitReceiptByLineItems(r, lines){
+  if(!Array.isArray(r.line_items) || !r.line_items.length) return null;
+  var cents = {}, order = [], total = 0;
+  r.line_items.forEach(function(it){
+    var bl = lines.find(function(b){ return b.id === it.budget_line_id; });
+    if(!bl) {
+      var owners = lines.filter(function(b){ return (b.rates||[]).some(function(x){ return x.code && x.code === it.code; }); });
+      bl = owners.length === 1 ? owners[0] : null;
+    }
+    var key = bl ? bl.id : '';
+    if(!(key in cents)) { cents[key] = 0; order.push(key); }
+    var c = Math.round((+it.amount||0) * 100);
+    cents[key] += c; total += c;
+  });
+  if(order.length < 2 || total <= 0) return null;
+  var paid = Math.round(r.amount * 100);
+  if(Math.abs(paid - total) > SPLIT_TOLERANCE_CENTS) {
+    return [Object.assign({}, r, { budget_line_id: null,
+      description: r.description + ' \u2014 not split: payment differs from the invoice lines (' + fmt(total/100) + ')' })];
+  }
+  // Proportional shares in whole cents; the largest share takes the rounding.
+  var share = {}, left = paid;
+  order.forEach(function(k){ share[k] = Math.round(paid * cents[k] / total); left -= share[k]; });
+  var big = order.reduce(function(a,b){ return cents[b] > cents[a] ? b : a; });
+  share[big] += left;
+  return order.filter(function(k){ return share[k] !== 0; }).map(function(k){
+    return Object.assign({}, r, { budget_line_id: k || null, amount: share[k]/100,
+      description: r.description + ' \u2014 share of ' + fmt(r.amount) + (k ? '' : ' with no matching budget line') });
+  });
 }
 
 // Quarterly plan derived from a single budget line (multi-line participants).
@@ -3722,7 +3772,7 @@ function renderNDISBudgetParticipantCard(pt, sections, unattributed) {
     var unTotal = unattributed.reduce(function(s,r){ return s + r.amount; }, 0);
     body += '<div style="border-top:1px solid var(--hairline);margin-top:14px;padding-top:12px">'
       + '<div style="background:rgba(210,153,34,.08);border:1px solid rgba(210,153,34,.25);border-radius:var(--r);padding:10px 14px;font-size:11px;color:var(--gold)">'
-      + '&#9888; <b>'+unattributed.length+' unattributed receipt'+(unattributed.length===1?'':'s')+' ('+fmt(unTotal)+')</b> — no invoice-ref prefix matches a tracked budget line. Not counted in any section above.'
+      + '&#9888; <b>'+unattributed.length+' unattributed receipt'+(unattributed.length===1?'':'s')+' ('+fmt(unTotal)+')</b> — could not be matched to a tracked budget line. Not counted in any section above.'
       + '<div style="margin-top:8px">'
       + unattributed.map(function(r){
           return '<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px dashed rgba(210,153,34,.2);color:var(--text2)">'
@@ -3808,7 +3858,7 @@ function renderNDISBudget() {
   tracked.forEach(function(pt){
     var lines = trackedLinesForParticipant(pt);
     var sections = [];
-    var unattributed = [];
+    var unattributed = [], extraShares = 0;
     if(lines.length <= 1){
       // Zero lines (legacy ndis_plan fields) or a single line: identical to
       // the previous single-budget behaviour — pooled receipts, plan from
@@ -3820,6 +3870,7 @@ function renderNDISBudget() {
     } else {
       var att = attributeReceiptsToLines(pt, lines);
       unattributed = att.unattributed;
+      extraShares = att.extraShares;
       lines.forEach(function(bl){
         var recs = att.byLineId[bl.id] || [];
         var schedBl = blFundingSchedule(bl).length > 0 ? bl : null;
@@ -3840,7 +3891,7 @@ function renderNDISBudget() {
         aggCurrentReceived += cur.received;
       }
     });
-    aggReceiptCount += unattributed.length;
+    aggReceiptCount += unattributed.length - extraShares;
     cardsHtml += renderNDISBudgetParticipantCard(pt, sections, unattributed);
   });
 
@@ -8826,19 +8877,28 @@ function ndisInvAddCombinedLines(pt, bl, lines, periodStart, periodEnd, opts){
   if(at===-1) at = lines.length;
   var ptKey = (pt.id||'')+'|'+buildInvoiceRef(bl.rate_card, periodEnd);
   if(!S._combinedInvoices) S._combinedInvoices = {};
-  // PAYMENT SPLIT — not built yet, blocked on the 18 Nov ledger work. For now
-  // the invoice carries only bl.id, so its payment credits CORE-CP/ASC in
-  // full. The plan: store each line's share ({budget_line_id, amount} per
-  // line, from these two subtotals) on the pending entry and invoice_ledger
-  // (new line_splits column), then split the receipt in
-  // collectNDISReceiptsForParticipant: pro rata when the payment is within $1
-  // of the total, otherwise one flagged receipt that goes to Unattributed.
+  // Tag the rows with their own budget line: ndisInvLineItems stores it, and
+  // the Reports tab splits the payment by it. The PDF and CSV ignore the tag.
+  empLines.forEach(function(l){ l.budget_line_id = emp.id; });
   S._combinedInvoices[ptKey] = {
     lines: [ { budget_line_id: bl.id,  amount: +lines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2) },
              { budget_line_id: emp.id, amount: +empLines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2) } ],
     period_start: periodStart, period_end: periodEnd
   };
   return lines.slice(0,at).concat(block, lines.slice(at));
+}
+
+// The invoice's rows as stored in invoice_ledger.line_items (via the pending
+// entry). Section headers are not rows. l.date is DD/MM/YYYY, or a range.
+function ndisInvLineItems(bl, lines){
+  var iso = function(d){ return d.trim().split('/').reverse().join('-'); };
+  return lines.filter(function(l){ return !l.header; }).map(function(l){
+    var d = String(l.date||'').split('–');
+    var it = { date: iso(d[0]), code: l.code, hours: l.qty, rate: l.rate, amount: +l.amt.toFixed(2),
+               budget_line_id: l.budget_line_id || bl.id };
+    if(d[1]) it.date_to = iso(d[1]);
+    return it;
+  });
 }
 
 // A combined invoice must carry Core hours: with Employment ticked and no
@@ -8940,7 +9000,7 @@ function genNDISInvoice() {
   var subtotal = lines.reduce(function(s,l){return s+l.amt;},0);
   var invNum = buildInvoiceRef(bl.rate_card||'core', periodEnd);
   var pendingInv = { invoice_ref:invNum, amount:+subtotal.toFixed(2), period_start:periodStart, period_end:periodEnd, generated_at:new Date().toISOString(), participant_name:pt.name,
-                     budget_line_id:bl.id, rate_card:bl.rate_card||'core' };
+                     budget_line_id:bl.id, rate_card:bl.rate_card||'core', line_items:ndisInvLineItems(bl, lines) };
   S._lastGenInvoice = Object.assign({participantId:ptId},pendingInv);
   // Keep EVERY invoice generated this session, not just the newest: generating
   // Core then SIL before attaching either used to lose the first one's link.
@@ -9093,7 +9153,7 @@ function genMyPlaceCSV() {
   // same lines as the PDF, so "Both" leaves a single entry.
   var csvPending = { invoice_ref:invNum, amount:+lines.reduce(function(s,l){ return s+l.amt; },0).toFixed(2),
     period_start:periodStart, period_end:periodEnd, generated_at:new Date().toISOString(), participant_name:pt.name,
-    budget_line_id:bl.id, rate_card:bl.rate_card||'core' };
+    budget_line_id:bl.id, rate_card:bl.rate_card||'core', line_items:ndisInvLineItems(bl, lines) };
   rememberPendingGenInvoice(ptId, csvPending);
   addPendingInvoice(pt, csvPending);
   // Section-header pseudo-lines (core_combined PDF dividers) never become claims
@@ -10961,6 +11021,11 @@ async function _saveInvoiceLedgerEntry() {
     budget_line_id: blId,
     rate_card: rateCard
   };
+  // Line items come from the generated invoice the form was filled from; a
+  // hand-typed entry has none. NOT in the optional list below on purpose: a
+  // failed save beats an entry whose payment can't be split later.
+  var src = _ilCandidates[+(eid('il-source-pick')||{value:'-1'}).value];
+  if(src && Array.isArray(src.line_items) && src.line_items.length) entry.line_items = src.line_items;
 
   setSync('saving');
   var res = await insertTolerant('invoice_ledger', entry, ['budget_line_id','rate_card']);
