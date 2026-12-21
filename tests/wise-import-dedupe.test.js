@@ -110,10 +110,20 @@ function makeDb(seed, opts = {}) {
         return chain;
       },
       select() {
-        return { eq(k, v) { return { limit: async n => {
-          if (opts.noWiseIdCol && table === 'transactions' && k === 'wise_id') return { data: null, error: colErr() };
-          return { data: copy(rows().filter(r => r[k] === v).slice(0, n)), error: null };
-        } }; } };
+        return { eq(k, v) {
+          const limit = async n => {
+            if (opts.noWiseIdCol && table === 'transactions' && k === 'wise_id') return { data: null, error: colErr() };
+            return { data: copy(rows().filter(r => r[k] === v).slice(0, n)), error: null };
+          };
+          // One row or null, as PostgREST does; more than one is an error.
+          const maybeSingle = async () => {
+            const res = await limit(2);
+            if (res.error) return res;
+            if (res.data.length > 1) return { data: null, error: { code: 'PGRST116', message: 'multiple rows returned' } };
+            return { data: res.data[0] || null, error: null };
+          };
+          return { limit, maybeSingle };
+        } };
       }
     };
   }
