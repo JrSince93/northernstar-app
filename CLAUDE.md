@@ -303,6 +303,7 @@ How an `invoice_ledger` row gets made, rebuilt 2026-11-18 after INV-CF-20261108'
 - **Which uploads open it**: the last file that matches a pending invoice, else the last one named like an invoice (`inv`, `ndis`, `tax`). Any other file is just archived.
 - **Re-upload**: `uploadInvoices` doesn't open the modal when the filename's ref already has a ledger row (`ilLedgerRowsForFile`); it toasts which entry it matched.
 - **Remove file** (`deleteInvoiceFile`): the paid check is unchanged. A file is linked to a ledger row **by the ref in its filename only. Never reintroduce the old `invoice_date === file.date` match**, which linked every file to every entry saved the same day. The dialog (`askRemoveInvoiceFile`) defaults to **Remove file only**, and offers **Remove file and ledger entry** only when a non-paid row is linked.
+- **Held file** (2026-12-21): the uploaded file the form opens for is not saved until **Create ledger entry** (entry first, then the file) or **Save file only**. Cancel, the X, a click outside and closing the tab save nothing (`ilCancel`, `_ilHeldFile`). Other files in the same upload are archived at once. If the entry saves but its file doesn't, the toast says to upload the PDF again, which then archives it with no form.
 
 ## Expenses tab (expense tracker)
 

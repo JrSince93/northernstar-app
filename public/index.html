@@ -969,8 +969,8 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
 </div></div></div>
 
 <!-- Invoice Ledger Confirm Modal (shown after uploading invoice to participant archive) -->
-<div id="m-inv-ledger" style="display:none"><div class="modal-bg" onclick="if(event.target===this)closeM('m-inv-ledger')"><div class="modal" style="width:480px">
-  <div class="modal-title"><span style="color:var(--purple)">Create invoice ledger entry</span><button class="btn-icon" onclick="closeM('m-inv-ledger')">&#x2715;</button></div>
+<div id="m-inv-ledger" style="display:none"><div class="modal-bg" onclick="if(event.target===this)ilCancel()"><div class="modal" style="width:480px">
+  <div class="modal-title"><span style="color:var(--purple)">Create invoice ledger entry</span><button class="btn-icon" onclick="ilCancel()">&#x2715;</button></div>
   <div id="il-intro" style="background:var(--purple-bg);border:1px solid rgba(188,140,255,.2);border-radius:var(--r);padding:10px 14px;margin-bottom:16px;font-size:12px;color:var(--purple);line-height:1.6">You uploaded an invoice to a participant's archive. Confirm the details below to track it in the invoice ledger. A cash book entry will be created automatically when payment is received on Wise.</div>
   <div id="il-file" style="display:none;font-size:11px;color:var(--text3);margin:-8px 0 12px"></div>
   <div class="form-grid">
@@ -1011,7 +1011,8 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
   <input type="hidden" id="il-budget-line-id">
   <input type="hidden" id="il-rate-card">
   <div class="modal-footer">
-    <button class="btn btn-outline" onclick="closeM('m-inv-ledger')">Skip</button>
+    <button class="btn btn-outline" onclick="ilCancel()">Cancel</button>
+    <button class="btn btn-outline" id="il-fileonly-btn" style="display:none" onclick="ilSaveFileOnly()" title="Keep the PDF in the participant's archive without a ledger entry">Save file only</button>
     <button class="btn btn-primary" id="il-save-btn" onclick="saveInvoiceLedgerEntry()" style="background:#6B2D7B">Create ledger entry</button>
   </div>
 </div></div></div>
@@ -9015,100 +9016,93 @@ function openInvoiceFile(ptId, fileIndex) {
   }
 }
 
+// Put one file in the private invoices bucket (base64 inline in the participant
+// row if the bucket refuses it). Returns its invoice_files entry, or null.
+// Saves nothing on the participant: saveArchiveEntries does that.
+async function archiveInvoiceFileEntry(ptId, file) {
+  try {
+    var filePath = 'participants/'+ptId+'/'+Date.now()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+    var uploadRes = await sb2.storage.from('invoices').upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: false
+    });
+    if(uploadRes.error) throw uploadRes.error;
+    // The bucket is private: only the path is kept, and openInvoiceFile signs
+    // a URL on demand. A stored URL would either be public or go stale.
+    return { name: file.name, url: null, path: filePath, date: tod(), size: file.size, storage: 'supabase' };
+  } catch(storageErr) {
+    try {
+      var dataUrl = await readFileAsDataUrl(file);
+      return { name: file.name, url: dataUrl, path: null, date: tod(), size: file.size, storage: 'inline' };
+    } catch(readErr) {
+      return null;
+    }
+  }
+}
+
+// Append entries to the participant's archive list. Returns an error message,
+// or '' when saved.
+async function saveArchiveEntries(pt, entries) {
+  var invoiceFiles = (pt.invoice_files ? pt.invoice_files.slice() : []).concat(entries);
+  var res = await sb2.from('participants').update({ invoice_files: invoiceFiles }).eq('id', pt.id).select();
+  if(res.error) return res.error.message || 'the file list did not save';
+  pt.invoice_files = invoiceFiles;
+  S.participants = S.participants.map(function(p){ return p.id===pt.id ? Object.assign(p, {invoice_files:invoiceFiles}) : p; });
+  renderParticipants();
+  return '';
+}
+
+// Uploading never saves the file the ledger form opens for. That file is held
+// in the page until "Create ledger entry" or "Save file only"; Cancel, the X,
+// a click outside and closing the tab leave nothing behind. Every other file
+// in the same upload is archived straight away, as before.
 async function uploadInvoices(input, ptId) {
   var files = input.files;
   if(!files||files.length===0) return;
   var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
   if(!pt){ showToast('Participant not found','err'); return; }
 
-  var invoiceFiles = pt.invoice_files ? pt.invoice_files.slice() : [];
   var maxSize = 5*1024*1024; // 5MB per file
-  var uploaded = 0;
-  var uploadedFileNames = [];
-
+  var picked = [];
   for(var i=0; i<files.length; i++){
-    var file = files[i];
-    if(file.size > maxSize){
-      showToast(file.name+' exceeds 5MB limit','err');
-      continue;
-    }
-
-    setSync('saving');
-    try {
-      // Try Supabase Storage first
-      var filePath = 'participants/'+ptId+'/'+Date.now()+'_'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
-      var uploadRes = await sb2.storage.from('invoices').upload(filePath, file, {
-        cacheControl: '3600',
-        upsert: false
-      });
-
-      if(uploadRes.error) throw uploadRes.error;
-
-      // The bucket is private: only the path is kept, and openInvoiceFile signs
-      // a URL on demand. A stored URL would either be public or go stale.
-      invoiceFiles.push({
-        name: file.name,
-        url: null,
-        path: filePath,
-        date: tod(),
-        size: file.size,
-        storage: 'supabase'
-      });
-      uploaded++;
-      uploadedFileNames.push(file.name);
-    } catch(storageErr) {
-      // Fallback: store as base64 data URL in participant record
-      try {
-        var dataUrl = await readFileAsDataUrl(file);
-        invoiceFiles.push({
-          name: file.name,
-          url: dataUrl,
-          path: null,
-          date: tod(),
-          size: file.size,
-          storage: 'inline'
-        });
-        uploaded++;
-        uploadedFileNames.push(file.name);
-      } catch(readErr) {
-        showToast('Failed to upload '+file.name,'err');
-      }
-    }
-  }
-
-  if(uploaded > 0){
-    // Save updated invoice_files to participant record
-    var res = await sb2.from('participants').update({ invoice_files: invoiceFiles }).eq('id', ptId).select();
-    if(res.error){
-      setSync('error');
-      showToast(res.error.message,'err');
-    } else {
-      pt.invoice_files = invoiceFiles;
-      S.participants = S.participants.map(function(p){ return p.id===ptId ? Object.assign(p, {invoice_files:invoiceFiles}) : p; });
-      setSync('ok');
-      renderParticipants();
-
-      // Offer a ledger entry for one uploaded file: the last that matches a
-      // waiting invoice, else the last that is named like an invoice. Anything
-      // else is just archived. A re-upload of a ledger invoice gets no form.
-      var waiting = ilPendingCandidates(ptId);
-      var looksInvoice = function(n){ var nl=n.toLowerCase(); return nl.indexOf('inv')!==-1||nl.indexOf('invoice')!==-1||nl.indexOf('ndis')!==-1||nl.indexOf('tax')!==-1; };
-      var newestFirst = uploadedFileNames.slice().reverse();
-      var formFile = newestFirst.find(function(n){ return ilMatchCandidate(waiting, n) !== -1; })
-        || newestFirst.find(looksInvoice) || '';
-      var already = ilLedgerRowsForFile(ptId, formFile);
-      if(already.length) {
-        showToast(uploaded+' invoice(s) uploaded — '+already[0].invoice_ref+' is already in the ledger ('+ilStatusLabel(already[0])+')','ok');
-      } else if(formFile) {
-        showToast(uploaded+' invoice(s) uploaded','ok');
-        openInvoiceLedgerConfirm(ptId, pt.name, { fileName:formFile });
-      } else {
-        showToast(uploaded+' invoice(s) uploaded','ok');
-      }
-    }
+    if(files[i].size > maxSize){ showToast(files[i].name+' exceeds 5MB limit','err'); continue; }
+    picked.push(files[i]);
   }
   // Reset input so same file can be re-selected
   input.value = '';
+  if(!picked.length) return;
+
+  // The form is for one file: the last that matches a waiting invoice, else
+  // the last that is named like an invoice. Decided by name, before saving.
+  // A file whose invoice is already in the ledger (a re-upload) gets no form.
+  var waiting = ilPendingCandidates(ptId);
+  var looksInvoice = function(n){ var nl=n.toLowerCase(); return nl.indexOf('inv')!==-1||nl.indexOf('invoice')!==-1||nl.indexOf('ndis')!==-1||nl.indexOf('tax')!==-1; };
+  var newestFirst = picked.slice().reverse();
+  var formFile = newestFirst.find(function(f){ return ilMatchCandidate(waiting, f.name) !== -1; })
+    || newestFirst.find(function(f){ return looksInvoice(f.name); }) || null;
+  var already = formFile ? ilLedgerRowsForFile(ptId, formFile.name) : [];
+  var held = (formFile && !already.length) ? formFile : null;
+
+  var entries = [];
+  for(var j=0; j<picked.length; j++){
+    if(picked[j] === held) continue;
+    setSync('saving');
+    var entry = await archiveInvoiceFileEntry(ptId, picked[j]);
+    if(entry) entries.push(entry);
+    else showToast('Failed to upload '+picked[j].name,'err');
+  }
+  if(entries.length){
+    var err = await saveArchiveEntries(pt, entries);
+    if(err){
+      setSync('error');
+      showToast(err,'err');
+    } else {
+      setSync('ok');
+      if(already.length) showToast(entries.length+' invoice(s) uploaded — '+already[0].invoice_ref+' is already in the ledger ('+ilStatusLabel(already[0])+')','ok');
+      else showToast(entries.length+' invoice(s) uploaded','ok');
+    }
+  }
+  if(held) openInvoiceLedgerConfirm(ptId, pt.name, { fileName:held.name, file:held });
 }
 
 // Parse an invoice filename and try to extract ref, amount, period.
@@ -10450,6 +10444,7 @@ function ilMatchCandidate(cands, fileName) {
 var _ilCandidates = [];
 var _ilFileName = '';
 var _ilManual = false;
+var _ilHeldFile = null;   // the uploaded file this form is for, not yet saved
 
 function ilBudgetLines(ptId) {
   var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
@@ -10558,6 +10553,11 @@ function openInvoiceLedgerConfirm(ptId, ptName, opts) {
   _ilParticipantId = ptId;
   _ilFileName = opts.fileName || '';
   _ilManual = !!opts.manual;
+  // A reopen of the same upload's form (same participant and file) keeps the
+  // held file; anything else replaces or clears it.
+  if(opts.file) _ilHeldFile = { ptId:ptId, file:opts.file };
+  else if(_ilManual || !_ilHeldFile || _ilHeldFile.ptId!==ptId || _ilHeldFile.file.name!==_ilFileName) _ilHeldFile = null;
+  eid('il-fileonly-btn').style.display = _ilHeldFile ? '' : 'none';
   eid('il-participant').textContent = ptName;
   eid('il-date').value = tod();
   ilShowError('');
@@ -10574,7 +10574,7 @@ function openInvoiceLedgerConfirm(ptId, ptName, opts) {
   }
   eid('il-intro').textContent = _ilManual
     ? 'Add an invoice to the ledger without uploading a file. Pick a generated invoice below if it is one, or enter the details from the invoice. A cash book entry is created automatically when payment is received on Wise.'
-    : 'You uploaded an invoice to a participant\'s archive. Confirm the details below to track it in the invoice ledger. A cash book entry will be created automatically when payment is received on Wise.';
+    : 'Confirm the details below to add this invoice to the ledger. The file is saved to the participant\'s archive only when you click Create ledger entry or Save file only. A cash book entry will be created automatically when payment is received on Wise.';
   var fileEl = eid('il-file');
   fileEl.textContent = _ilFileName ? 'File: '+_ilFileName : '';
   fileEl.style.display = _ilFileName ? 'block' : 'none';
@@ -10610,6 +10610,31 @@ function openInvoiceLedgerConfirm(ptId, ptName, opts) {
     ilApplySource(-1);
   }
   eid('m-inv-ledger').style.display = 'block';
+}
+
+// Cancel, the X and a click outside: nothing is saved, the held file is dropped.
+function ilCancel() {
+  _ilHeldFile = null;
+  closeM('m-inv-ledger');
+}
+
+// Keep the uploaded PDF without a ledger entry (a document that isn't one).
+async function ilSaveFileOnly() {
+  var held = _ilHeldFile;
+  var pt = held && (S.participants||[]).find(function(p){ return p.id===held.ptId; });
+  if(!held || !pt || _ilSaving) return;
+  _ilSaving = true;
+  ilShowError('');
+  try {
+    setSync('saving');
+    var entry = await archiveInvoiceFileEntry(pt.id, held.file);
+    var err = entry ? await saveArchiveEntries(pt, [entry]) : 'the upload failed';
+    if(err) { setSync('error'); ilShowError(held.file.name+' was NOT saved: '+err+'. Try again.'); return; }
+    setSync('ok');
+    if(_ilHeldFile === held) _ilHeldFile = null;
+    closeM('m-inv-ledger');
+    showToast(held.file.name+' saved to the archive, with no ledger entry','ok');
+  } finally { _ilSaving = false; }
 }
 
 function ilPickParticipant(ptId) {
@@ -10664,6 +10689,7 @@ async function _saveInvoiceLedgerEntry() {
   var showToast = function(m, k){ if(k==='err') ilShowError(m); window.showToast(m, k); };
   var dmy = function(d){ return String(d||'').split('-').reverse().join('/'); };
   ilShowError('');
+  var held = _ilHeldFile && _ilHeldFile.ptId===_ilParticipantId ? _ilHeldFile : null;
   var invRef = eid('il-invnum').value.trim();
   var amount = parseFloat(eid('il-amount').value);
   var invDate = eid('il-date').value;
@@ -10757,10 +10783,19 @@ async function _saveInvoiceLedgerEntry() {
     if(!ok) console.warn('[invoice ledger] '+invRef+' saved, but its pending record could not be cleared; it is hidden anyway because the ledger has it');
   });
   renderInvoices();renderDash();
+  // The entry is saved; now its file. A failure here leaves the entry without
+  // its PDF, and uploading the PDF again archives it with no form.
+  var fileErr = '';
+  if(held) {
+    if(_ilHeldFile === held) _ilHeldFile = null;
+    var fileEntry = await archiveInvoiceFileEntry(_ilParticipantId, held.file);
+    fileErr = fileEntry ? await saveArchiveEntries(pt, [fileEntry]) : 'the upload failed';
+  }
   var desc = row.invoice_ref+' · '+fmt(+row.amount||0)+' · '+ilStatusLabel(row)
     + (row.period_start && row.period_end ? ' · '+dmy(row.period_start)+'–'+dmy(row.period_end) : '');
   if(inDb && inState) showToast('Saved to ledger: '+desc,'ok');
   else showToast('Saved '+row.invoice_ref+', but it could not be read back — reload and check the Invoices page','err');
+  if(fileErr) window.showToast(row.invoice_ref+' is in the ledger, but its file was NOT saved ('+fileErr+'). Upload the PDF again.','err');
 }
 
 // ── Wise Payment Confirmation ──
