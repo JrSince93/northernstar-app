@@ -998,7 +998,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
     <label id="il-source-label" for="il-source-pick" style="font-size:10px;color:var(--purple);display:block;margin-bottom:6px"></label>
     <div style="display:flex;gap:8px;align-items:center">
       <select id="il-source-pick" onchange="ilApplySource(this.value)" style="flex:1;min-width:0"></select>
-      <button class="btn btn-outline" id="il-dismiss-btn" onclick="ilDismissPending()" title="Take the selected invoice off the waiting list">Dismiss</button>
+      <button class="btn btn-outline" id="il-dismiss-btn" onclick="ilDismissPending()" title="Take the selected invoice off the waiting list" style="display:none">Remove from list</button>
     </div>
     <div style="font-size:10px;color:var(--text3);margin-top:6px">Invoices leave this list 24 hours after they are generated.</div>
   </div>
@@ -8694,7 +8694,7 @@ function ndisInvKnownInvoices(pt){
   var add = function(ref, s, e){ if(ref) out.push({ ref:String(ref).toUpperCase(), s:s||'', e:e||refEnd(ref) }); };
   (S.invoiceLedger||[]).forEach(function(r){ if(r.participant_id===pt.id || (!r.participant_id && r.participant_name===pt.name)) add(r.invoice_ref, r.period_start, r.period_end); });
   (Array.isArray(pt.pending_invoices) ? pt.pending_invoices : []).concat(pt.pending_invoice ? [pt.pending_invoice] : [])
-    .forEach(function(p){ if(p) add(p.invoice_ref, p.period_start, p.period_end); });
+    .forEach(function(p){ if(p && !p.removed_at) add(p.invoice_ref, p.period_start, p.period_end); });
   (S._pendingGenInvoices||[]).forEach(function(p){ if(p.participantId===pt.id) add(p.invoice_ref, p.period_start, p.period_end); });
   return out;
 }
@@ -10331,7 +10331,8 @@ var _pendingWriteQ = Promise.resolve();
 function queuePendingWrite(pt) {
   var run = _pendingWriteQ.then(function(){
     var list = ptPendingInvoices(pt);
-    var patch = { pending_invoices: list.length ? list : null, pending_invoice: list.length ? list[list.length-1] : null };
+    var waiting = list.filter(function(p){ return !p.removed_at; });
+    var patch = { pending_invoices: list.length ? list : null, pending_invoice: waiting.length ? waiting[waiting.length-1] : null };
     // select('id'), not '*': the row carries inline PDF archives (MBs).
     return writeTolerant('participants', patch, ['pending_invoices'], function(p){
       return sb2.from('participants').update(p).eq('id', pt.id).select('id');
@@ -10413,20 +10414,32 @@ function forgetGenInvoice(ptId, ref) {
 // generation wins), minus any ref the ledger already holds for the participant.
 function ilPendingCandidates(ptId) {
   var byKey = {}, order = [];
+  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
+  var removed = ptPendingInvoices(pt).filter(function(p){ return p.removed_at; });
   var add = function(src){
     if(!src || !src.invoice_ref || ilPendingExpired(src)) return;
+    if(removed.some(function(r){ return ilSameRef(r.invoice_ref, src.invoice_ref); })) return;
     if(ilLedgerHasRef(ptId, src.invoice_ref)) return;
     var key = String(src.invoice_ref).trim().toUpperCase();
     var prev = byKey[key];
     if(!prev) { byKey[key] = src; order.push(key); }
     else if(String(src.generated_at||'') > String(prev.generated_at||'')) byKey[key] = src;
   };
-  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
   ptPendingInvoices(pt).forEach(add);
   (S._pendingGenInvoices||[]).forEach(function(p){ if(p.participantId===ptId) add(p); });
   if(S._lastGenInvoice && S._lastGenInvoice.participantId === ptId) add(S._lastGenInvoice);
   return order.map(function(k){ return byKey[k]; })
     .sort(function(a,b){ return String(a.generated_at||'').localeCompare(String(b.generated_at||'')); });
+}
+
+// An invoice taken off the waiting list ("Remove from list") is only marked
+// removed_at, so a file with its number, uploaded within 24 hours of
+// generating it, still fills the form. Returns that entry or null.
+function ilRemovedMatch(ptId, fileName) {
+  var pt = (S.participants||[]).find(function(p){ return p.id===ptId; });
+  var removed = ptPendingInvoices(pt).filter(function(p){ return p.removed_at && !ilLedgerHasRef(ptId, p.invoice_ref); });
+  var i = ilMatchCandidate(removed, fileName);
+  return i === -1 ? null : removed[i];
 }
 
 // Which waiting invoice an uploaded file IS: its ref appears in the filename
@@ -10514,25 +10527,35 @@ function ilApplySource(idx) {
     : 'No budget line linked \u2014 will attribute by reference';
 }
 
-// Take the selected waiting invoice off the list: one generated but never used.
-// Touches the waiting list only, never invoice_ledger or the uploaded files.
+// "Remove from list" (+ Add ledger entry only): marks the selected waiting
+// invoice removed_at instead of deleting it, so a later upload of its PDF can
+// still fill the form. Touches the waiting list only, never invoice_ledger or
+// the uploaded files. Generating the invoice again puts it back on the list.
 async function ilDismissPending() {
   var src = _ilCandidates[+eid('il-source-pick').value];
   var pt = (S.participants||[]).find(function(p){ return p.id===_ilParticipantId; });
   if(!src || !pt || _ilSaving || !canEditLedger()) return;
-  if(!confirm('Dismiss '+src.invoice_ref+' from the waiting list?\n\nOnly the reminder goes. No ledger entry or uploaded file is removed.')) return;
+  if(!confirm('Remove '+src.invoice_ref+' from the waiting list?\n\nNo ledger entry or uploaded file is removed. If you upload a PDF with this number within 24 hours of generating it, the form still fills in from it.')) return;
+  var list = ptPendingInvoices(pt);
+  var rec = list.find(function(p){ return ilSameRef(p.invoice_ref, src.invoice_ref); });
+  if(!rec) {   // generated this session but its save had failed: keep it now
+    rec = Object.assign({}, src); delete rec.participantId;
+    list.push(rec);
+  }
+  rec.removed_at = new Date().toISOString();
+  pt.pending_invoices = list;
   _ilSaving = true;   // shared with Save: the two must not run together
   var ok = false;
-  try { ok = await removePendingInvoice(pt, src.invoice_ref); } catch(e) {}
+  try { ok = await queuePendingWrite(pt); } catch(e) {}
   finally { _ilSaving = false; }
   if(!ok) {
-    // Not saved: put it back rather than have it reappear on reload.
-    pt.pending_invoices = ptPendingInvoices(pt).filter(function(p){ return !ilSameRef(p.invoice_ref, src.invoice_ref); }).concat([src]);
-    ilShowError(src.invoice_ref+' was NOT dismissed: the change did not save. Try again.');
+    // Not saved: undo, rather than have it reappear on reload.
+    delete rec.removed_at;
+    ilShowError(src.invoice_ref+' was NOT removed: the change did not save. Try again.');
     return;
   }
   forgetGenInvoice(pt.id, src.invoice_ref);
-  showToast(src.invoice_ref+' dismissed from the waiting list','ok');
+  showToast(src.invoice_ref+' removed from the waiting list','ok');
   if(eid('m-inv-ledger').style.display==='block' && _ilParticipantId===pt.id)
     openInvoiceLedgerConfirm(pt.id, pt.name, { fileName:_ilFileName, manual:_ilManual });
 }
@@ -10581,6 +10604,13 @@ function openInvoiceLedgerConfirm(ptId, ptName, opts) {
 
   // Sources, oldest first: persisted pending invoices + this session's.
   _ilCandidates = ilPendingCandidates(ptId);
+  // An upload whose number matches an invoice removed from the list still
+  // fills in from it, within that invoice's 24 hours.
+  if(!_ilManual && _ilFileName && ilMatchCandidate(_ilCandidates, _ilFileName) === -1) {
+    var removedHit = ilRemovedMatch(ptId, _ilFileName);
+    if(removedHit) _ilCandidates.push(removedHit);
+  }
+  eid('il-dismiss-btn').style.display = _ilManual ? '' : 'none';
 
   var pick = eid('il-source-pick');
   var row = eid('il-source-row');
@@ -10596,7 +10626,8 @@ function openInvoiceLedgerConfirm(ptId, ptName, opts) {
     pick.innerHTML = _ilCandidates.map(function(c,i){
       var label = (c.invoice_ref||'(no ref)')
         + ' \u2014 ' + (BL_CARD_LABELS[c.rate_card||'core']||c.rate_card||'unlinked')
-        + ' \u2014 ' + fmt(+c.amount||0);
+        + ' \u2014 ' + fmt(+c.amount||0)
+        + (c.removed_at ? ' (removed from list)' : '');
       return '<option value="'+i+'"'+(i===defIdx?' selected':'')+'>'+label+'</option>';
     }).join('') + '<option value="-1"'+(defIdx<0?' selected':'')+'>'+(one?'Not this one':'None of these')+' \u2014 enter details by hand</option>';
     // Always shown now that "none of these" is an option, so an upload that
