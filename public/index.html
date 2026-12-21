@@ -5461,6 +5461,77 @@ function nav_participants_init(){
   renderParticipants();
 }
 
+// ── Invoice archive grouping (display only) ─────────────────────────────────
+// Files are grouped by budget type and sorted by service period end, both read
+// from the reference in the file name (NSSS-INV-SIL-20260816-..., INV-CF-...).
+// Nothing is stored on the file. openInvoiceFile and deleteInvoiceFile find a
+// file by its index in participants.invoice_files, so tiles are built with
+// that index BEFORE they are grouped and sorted. Never renumber them.
+var INV_ARC_GROUPS = [['sil','SIL'],['cf','Core Flexible'],['emp','Employment'],['other','Other']];
+var INV_ARC_BY_PREFIX = {SIL:'sil', CF:'cf', COM:'cf', EMP:'emp'};
+var INV_ARC_BY_CARD = {sil:'sil', core:'cf', core_combined:'cf', community:'cf', employment:'emp'};
+
+// { group, end }: end is YYYYMMDD, or '' when the name carries no valid date.
+function invArcFileInfo(p, f) {
+  var name = String(f && f.name || '').toUpperCase();
+  var typed = name.match(/INV-(SIL|CF|COM|EMP)-/);
+  var dated = name.match(/INV-(?:[A-Z]+-)?(\d{4}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?!\d)/);
+  var group = typed ? INV_ARC_BY_PREFIX[typed[1]] : '';
+  if(!group && /INV-\d{8}(?!\d)/.test(name)) {
+    // Older references carry no type: with one active budget line it is that one.
+    var lines = (p.budget_lines||[]).filter(function(b){ return b.active !== false; });
+    if(lines.length === 1) group = INV_ARC_BY_CARD[lines[0].rate_card||'core'];
+  }
+  return { group: group || 'other', end: dated ? dated[1] : '' };
+}
+
+// Open/closed state per participant, kept in this browser. The whole archive
+// ('all') starts open, each group starts closed.
+var _invArcState = null;
+function invArcState() {
+  if(!_invArcState) {
+    try { _invArcState = JSON.parse(localStorage.getItem('nsss_inv_archive_open') || '{}'); } catch(e) {}
+    if(!_invArcState || typeof _invArcState !== 'object') _invArcState = {};
+  }
+  return _invArcState;
+}
+function invArcIsOpen(ptId, key) {
+  var st = invArcState()[ptId];
+  return st && typeof st[key] === 'boolean' ? st[key] : key === 'all';
+}
+function invArcToggle(btn, ptId, key) {
+  var open = !invArcIsOpen(ptId, key), st = invArcState();
+  if(!st[ptId]) st[ptId] = {};
+  st[ptId][key] = open;
+  try { localStorage.setItem('nsss_inv_archive_open', JSON.stringify(st)); } catch(e) {}
+  btn.setAttribute('aria-expanded', open);
+  btn.querySelector('.inv-arc-chev').style.transform = open ? 'rotate(90deg)' : '';
+  eid(btn.getAttribute('aria-controls')).style.display = open ? '' : 'none';
+}
+function invArcHeaderHtml(ptId, key, bodyId, style, label) {
+  var open = invArcIsOpen(ptId, key);
+  return '<button type="button" aria-expanded="'+open+'" aria-controls="'+bodyId+'" onclick="invArcToggle(this,\''+ptId+'\',\''+key+'\')" '
+    +'style="background:none;border:none;padding:4px 0;margin:0;font-family:inherit;cursor:pointer;display:flex;align-items:center;gap:6px;'+style+'">'
+    +'<span class="inv-arc-chev" style="display:inline-block;transition:transform .15s ease;font-size:9px;'+(open?'transform:rotate(90deg)':'')+'">&#9654;</span>'
+    +label+'</button>';
+}
+// tiles[i] is the finished HTML for files[i]. Every tile lands in exactly one group.
+function invArcGroupsHtml(p, files, tiles) {
+  var items = files.map(function(f,i){ var info = invArcFileInfo(p, f); return { i:i, group:info.group, end:info.end }; });
+  return INV_ARC_GROUPS.map(function(g){
+    var mine = items.filter(function(x){ return x.group === g[0]; });
+    if(!mine.length) return '';
+    // Oldest first; undated files last; ties keep their saved order.
+    mine.sort(function(a,b){ return (a.end||'99999999').localeCompare(b.end||'99999999') || a.i - b.i; });
+    var bodyId = 'inv-archive-'+p.id+'-'+g[0];
+    return '<div data-inv-group="'+g[0]+'" style="margin-bottom:4px">'
+      +invArcHeaderHtml(p.id, g[0], bodyId, 'font-size:11px;font-weight:600;color:var(--text2)', g[1]+' ('+mine.length+')')
+      +'<div id="'+bodyId+'" style="padding:4px 0 6px'+(invArcIsOpen(p.id, g[0])?'':';display:none')+'">'
+      +'<div style="display:flex;flex-wrap:wrap;gap:6px">'+mine.map(function(x){ return tiles[x.i]; }).join('')+'</div>'
+      +'</div></div>';
+  }).join('');
+}
+
 function renderParticipants(){
   var el = document.getElementById('participant-list');
   if(!el) return;
@@ -5525,16 +5596,17 @@ function renderParticipants(){
       // Invoice archive section
       +'<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">'
       +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">'
-      +'<div style="font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;gap:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Invoice archive</div>'
+      +invArcHeaderHtml(p.id, 'all', 'inv-archive-'+p.id, 'font-size:11px;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.04em',
+        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Invoice archive')
       +'<label class="btn btn-outline btn-sm" style="cursor:pointer;border-color:var(--purple-bg);color:var(--purple);padding:4px 10px;font-size:10px">'
       +'<input type="file" accept=".pdf,.png,.jpg,.jpeg" multiple style="display:none" onchange="uploadInvoices(this,\''+p.id+'\')">'
       +'+ Upload</label>'
       +'</div>'
-      +'<div id="inv-archive-'+p.id+'" style="min-height:24px">'
+      +'<div id="inv-archive-'+p.id+'" style="min-height:24px'+(invArcIsOpen(p.id,'all')?'':';display:none')+'">'
       +(function(){
         var files = p.invoice_files||[];
         if(files.length===0) return '<div style="font-size:11px;color:var(--text3);font-style:italic">No invoices uploaded yet</div>';
-        return '<div style="display:flex;flex-wrap:wrap;gap:6px">'+files.map(function(f,fi){
+        return invArcGroupsHtml(p, files, files.map(function(f,fi){
           // Lock the remove button if the matching ledger entry has been
           // reconciled as paid — at that point the funds have hit the cash
           // book and removing the invoice file would orphan the income
@@ -5557,7 +5629,7 @@ function renderParticipants(){
             +'<span style="color:var(--text3);font-size:9px">'+f.date+'</span>'
             +removeBtn
             +'</div>';
-        }).join('')+'</div>';
+        }));
       })()
       +'</div>'
       +'</div>'

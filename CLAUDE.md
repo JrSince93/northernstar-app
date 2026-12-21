@@ -322,6 +322,13 @@ How an `invoice_ledger` row gets made, rebuilt 2026-11-18 after INV-CF-20261108'
 - **Remove file** (`deleteInvoiceFile`): the paid check is unchanged. A file is linked to a ledger row **by the ref in its filename only. Never reintroduce the old `invoice_date === file.date` match**, which linked every file to every entry saved the same day. The dialog (`askRemoveInvoiceFile`) defaults to **Remove file only**, and offers **Remove file and ledger entry** only when a non-paid row is linked.
 - **Held file** (2026-12-21): the uploaded file the form opens for is not saved until **Create ledger entry** (entry first, then the file) or **Save file only**. Cancel, the X, a click outside and closing the tab save nothing (`ilCancel`, `_ilHeldFile`). Other files in the same upload are archived at once. If the entry saves but its file doesn't, the toast says to upload the PDF again, which then archives it with no form.
 
+## Invoice archive on the participant card
+
+Added 2026-12-22, display only. `invArcGroupsHtml` groups `participants.invoice_files` into SIL, Core Flexible (`INV-CF-`, `INV-COM-`), Employment (`INV-EMP-`) and Other, sorted by the period end date in the file name.
+- **Never renumber the files.** Open and delete find a file by its index in `invoice_files`, so each tile is built with that index before grouping and sorting.
+- **No type in the name** (`NSSS-INV-YYYYMMDD`, Abdi's older files): uses the participant's budget line when exactly one is active, else Other. Adding a second active line to such a participant moves those files to Other.
+- **Open/closed state** is per participant in `localStorage` key `nsss_inv_archive_open`. The archive starts open, groups start closed.
+
 ## Expenses tab (expense tracker)
 
 All of it lives in one block at the end of the script (~line 9148+), behind an `exp*` / `renderExp*` naming prefix. Schema: `migrations/2026-09-04-expense-tracker.sql`.
