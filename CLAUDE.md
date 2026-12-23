@@ -8,11 +8,14 @@ Northern Star Support Services — a private financial operations dashboard for 
 
 ## Architecture
 
-This is a **zero-build, single-file SPA** deployed on Netlify:
+This is a **zero-build SPA** (one HTML file plus two shared scripts) deployed on Netlify:
 
-- `public/index.html` — The entire application: ~9,900 lines of HTML + CSS + vanilla JS in one file. No framework, no bundler, no npm.
+- `public/index.html` — The application: ~9,900 lines of HTML + CSS + vanilla JS in one file. No framework, no bundler, no npm.
+- `public/pay-core.js` — Wage pricing, shared with server code (added 2026-12-21). Loaded by a plain `<script>` just before the main script, so its functions are ordinary globals; Node code can `require` it. It holds the day-type rule, unpaid lunch, pay rates, sleepover and timesheet pricing (`priceTimesheetRun`, `tsTotals`), super rate, PAYG table and `payTaxSuperNet`, plus `VIC_HOLIDAYS`, `fmtDate` and `getTimeMinutes`. It must stay free of `S`, the DOM and the network, and must never hold secrets or worker data because it is served publicly. Never redefine one of its names in `index.html`: the later definition would silently win. `index.html` keeps thin wrappers that pass in app state (`tsPriceRun`, `resolveBlockRate`). Manual pay (`calcPay`, `computePay`) still does its own tax and super arithmetic, calling the shared `paygCalc` and `getSuperRate`.
+- `public/ts-core.js` — Timesheet import rules, shared with `ledger.js` (added 2026-12-23): the Connecteam sheet parser (`xlParseRows`, `xlNormDate`, `xlNormTime`), `ctValidatePeriods`, `ctNormName`, `ctAddDay`, `ctShiftDuration`, `ctTimeToMins`, the matchers taking their data as arguments (`tscMatchEmployee`, `tscMatchParticipant`, `tscMatchShiftType`, `tscEnrichResults`, `tscRematchShiftTypes`), `tscIssues` (every review issue as data) and `tscParticipantWageTotal`. Loaded after `pay-core.js`; in Node it requires `pay-core.js` itself. Same rules as pay-core: no `S`, DOM, network, secrets or worker data, and never redefine one of its names in `index.html`. `index.html` keeps the `ct*` names as thin wrappers that pass `S`.
+- `netlify/functions/ledger.js` — Takes the fortnight's timesheet from the Hermes agent **Ledger** and stores it as a draft. See "Ledger drafts".
 - `netlify/functions/wise.js` — A serverless function that proxies requests to `api.wise.com` (keeps `WISE_API_TOKEN` off the client). **Admin only:** every request must carry `Authorization: Bearer <supabase access token>`; the function verifies it against Supabase `/auth/v1/user` (401), reads the caller's role from `staff` server-side — never from the token (403 unless `admin`), and only then checks the path. Allowed path prefixes: `v1/profiles`, `v3/profiles`, `v4/profiles`, `v1/borderless-accounts`. The `path` query param is passed through verbatim (may include its own query string). Add `?debug=1` to dump the first response item to Netlify function logs. Clients must call it through `wiseFetch(path)` in index.html, which attaches the token — never `fetch(WISE_FN_URL…)` directly.
-- `netlify.toml` — Publishes `public/`, serves functions from `netlify/functions/`.
+- `netlify.toml` — Publishes `public/`, serves functions from `netlify/functions/`, and ships `public/pay-core.js` and `public/ts-core.js` with the functions (`included_files`).
 - `public/robots.txt` — `Disallow: /` (site is private; noindex).
 - `migrations/*.sql` — Schema changes, run **manually** in the Supabase SQL editor. Nothing in the app executes them; every migration is written so the app degrades gracefully before it runs. Named `YYYY-MM-DD-description.sql`.
 
@@ -39,7 +42,7 @@ npm install -g netlify-cli
 WISE_API_TOKEN=<token> netlify dev
 ```
 
-There is no build step, no `npm install`, no test suite.
+There is no build step and no `npm install`. Tests are plain Node scripts in `tests/`, no npm: `pay-core.test.js`, `ts-core.test.js`, `ledger.test.js`, `ledger-draft-app.test.js`, `wise-import-dedupe.test.js`, `invoice-split.test.js`. `pay-core-baseline.js` loads the pre-move wage and import functions from commit `b354378`, so tests can require old and new to agree. `pay-core-replay.test.js <dir>`, `ts-core.test.js <dir>` and `ledger.test.js <dir>` also replay real pay runs and Connecteam files from a fixture folder. That folder holds worker pay data: keep it in a scratch folder, **never in the repo**.
 
 ## Deployment
 
@@ -60,7 +63,8 @@ All data lives in Supabase (project `bhqjsqwbsbhjuhjwxwcp`). The anon key and pr
 - `pay_runs` — has `status` and `wise_status` fields; new runs insert with `status:'processed'`, `wise_status:'pending'`. Also carries `employee_name`, denormalised at insert (both `savePayRun` and the timesheet importer write it) because the accountant role can't read `employees`; `loadAll` falls back to it when `S.emps` is empty. Keep writing it on every new pay run. Also carries `payslip_path` (text), `payslip_saved_at` (timestamptz) and `payslip_regenerated` (boolean, default false) — see "Payslip PDFs".
 - `participants` — includes `ndis_plan` (JSONB, legacy single-plan overrides) and `budget_lines` (JSONB array, current multi-line model). Save code degrades gracefully if those columns are missing. Also `pending_invoices` (JSONB array keyed by `invoice_ref`): every generated invoice not yet in `invoice_ledger`, written by `addPendingInvoice` / `removePendingInvoice`. The legacy single `pending_invoice` is still written as the newest entry and still read (`ptPendingInvoices` merges it). See "Invoice ledger entries".
 - `dropdown_options`
-- `staff` — one row per app login: `id` (FK to `auth.users`), `name`, `role` (`admin` | `office_manager` | `accountant`), optional `employee_id`. Read-own-row only; there are no insert/update policies, so a role can only be changed from the SQL editor. **Not yet created** — see Pending work.
+- `pay_run_drafts` — timesheets handed in by Ledger, awaiting review. Admin only; see "Ledger drafts". Created 2026-12-23.
+- `staff` — one row per app login: `id` (FK to `auth.users`), `name`, `role` (`admin` | `office_manager` | `accountant` | `ryan` | `ledger`), optional `employee_id`. Read-own-row only; there are no insert/update policies, so a role can only be changed from the SQL editor. **Not yet created** — see Pending work.
 - `invoice_ledger` — the real source of `S.invoiceLedger` (not `participants.invoice_files`, which is just the uploaded-PDF archive). Includes `wise_transfer_id` for payment matching (unique on its normalised digits, so one transfer pays at most one invoice), `line_items` (jsonb, the invoice's own rows; see "Combined invoice payment split"), and a denormalised `participant_name` — which is why the Accountant page can list invoices with no `participants` access. Accountant gets SELECT only.
 - `schedule_blocks` — the current weekly-schedule model: `participant_id`, `start_time`, `end_time`, `shift_kind`, `days_of_week`, `tolerance_mins`, `rate_mode`, `hourly_rate_source`, `manual_hourly_rate`, `flat_rate_source`, `manual_flat_rate`, `flat_hours`, `assigned_employee_ids`, `active`
 - `shift_types` — **legacy**, superseded by `schedule_blocks`. Still loaded for old payslip compatibility; do not build new features on it.
@@ -171,20 +175,53 @@ Entry: "Import timesheets" button on the Participants page → modal (`openTsImp
 
 - `xlParseRows(rows, fileName)` (~line 4881) — parses the sheet's array-of-arrays into one result per employee block. The browser wrapper reads the file via `XLSX.read` and guards on `typeof XLSX==='undefined'`.
 - `ctMidnightMerge(rawShifts)` — merges overnight pairs (e.g. 21:00→00:00 + 00:00→06:00) into single shifts.
-- `ctMatchShiftType(shift, participantId)` (~line 5081) — matches against **`schedule_blocks`** (day-of-week aware: a block not scheduled on the shift's actual weekday is never a candidate), scoring on time-window + tolerance with ±1440-min overnight handling. `shift_types` is legacy.
+- The parser, matchers and review issues live in `public/ts-core.js`; the `ct*` names in `index.html` are wrappers passing `S`.
+- `ctMatchShiftType(shift, participantId)` — matches against **`schedule_blocks`** (day-of-week aware: a block not scheduled on the shift's actual weekday is never a candidate), scoring on time-window + tolerance with ±1440-min overnight handling. `shift_types` is legacy.
 - `ctEnrichResults` / `ctRematchShiftTypes` — enrich parsed shifts with employee match (via `timesheet_name_map`), participant match, shift kind. Sleepover matches default `activeMins` to the SCHADS 1-hour floor, editable per shift in Stage 2 review.
 - Imported sleepovers must price as **flat allowance + active hours** (same split as manual pay runs via `resolveSleepoverFlatRate`), never as plain hourly.
+
+## Ledger drafts
+
+Built 2026-12-23. The migration ran on 2026-12-23; the code is **not pushed yet**, and Ledger's login doesn't exist yet. The Hermes agent **Ledger** hands in the fortnight's Connecteam file. The operator reviews it in the app and presses Approve. Ledger never creates pay runs and never touches Wise.
+
+- **Hand-in** (`ledger.js`): `POST {file_name, rows, dry_run?}`, where `rows` is the "All Employees" sheet as `sheet_to_json(..., {header:1, raw:false})` gives it. Caller checks as in `wise.js`: the token is verified, then the role is read with `SUPABASE_SERVICE_ROLE_KEY` (required). Only `ledger` and `admin` get through.
+  - It loads only pricing columns, in `loadAll`'s order, so ties match the same way. Never bank, TFN, super fund, email, phone or payslips.
+  - It parses, matches and prices with `ts-core.js` and `pay-core.js`, then stores one `pay_run_drafts` row.
+  - It supersedes the fortnight's older pending draft and refuses an already approved fortnight (409). The same rows twice give `already_received`; the hash is computed server-side over `[file name without " (n)", rows]`.
+  - It never writes `pay_runs`. Logs carry counts only.
+- **Ledger's reply** gives hours by day type, sleepovers, active minutes, travel km and shifts per worker, every issue, and one total per participant with a limit. **Never dollars per worker** (operator, 2026-12-23). The per-worker gross goes into `preview`, which only the admin can read.
+- **Why not `pay_runs`**: every `pay_runs` reader would treat a draft as real. That includes `getWiseStatusForPayRun`, which matches on amount and date and could mark a draft paid and save a permanent payslip.
+- **`pay_run_drafts`**: RLS with admin select. The admin may update only `status`, `reviewed_by`, `reviewed_at`, `pay_run_ids` and `review_note` (column grants), and only from `pending` to `approved`/`rejected` as itself. Only the service role inserts. Nobody deletes. One pending draft per fortnight, and the same file once while it's pending or approved.
+- **Review** (`openTsDraft`, from the banner `renderPrDrafts` on the Payroll tab, admin only): the draft's rows go through `xlParseRows` → `ctEnrichResults` again **in the browser, with today's data**, into the normal Stage 2.
+  - A name-guessed worker (`empMatch.status==='auto'`) **blocks a draft** until confirmed (operator, 2026-12-23). The **Confirm** button saves the name map, so the guess never recurs.
+  - A file dropped in by hand is unchanged and doesn't block on guesses.
+  - Stage 3 shows Ledger's figure beside each gross (`tsLedgerFigure`, ≠ when they differ).
+- **Approve** is `tsCreatePayRuns`, unchanged, with three additions:
+  1. It re-reads the draft first and refuses unless it is still `pending` and no blocker remains.
+  2. It tags each run's `import_meta` with `via:'ledger', draft_id`.
+  3. After every run is created, it marks the draft `approved` with the run ids, guarded on `status='pending'`. If any run fails, the draft stays pending.
+
+  **Reject** (`tsRejectDraft`) records a reason. Ledger can then hand in a new file.
+- **Fortnightly wage limit**: `participants.fortnight_wage_limit`, with Lita at 6,500 (operator, 2026-12-23). It counts gross wages on every included shift matched to the participant, across all workers, after unpaid lunch, sleepovers as flat plus active, **travel included, super excluded** (`tscParticipantWageTotal`). Salaried and unmatched shifts are counted apart.
+  - It is a **warning only, never a block**. It shows on every import (hand-dropped or draft) in Stage 2 and Stage 3 (`tsRenderLimitAlerts`), on the banner, and in Ledger's reply.
+  - From the files, Lita runs $6,113–$6,500.25 a fortnight, so expect it to fire.
+  - No UI edits the limit yet: change it in the database.
+- **To go live**:
+  1. ~~Run `migrations/2026-12-23-ledger-drafts.sql` in the SQL editor~~ (done 2026-12-23).
+  2. Create Ledger's Auth user, then insert its `staff` row `('Ledger (Hermes agent)', 'ledger')`.
+  3. Push.
+  4. Ledger posts with its own access token. `dry_run:true` checks a file without storing it.
 
 ## Payroll
 
 - **Public holidays in wages are per worker.** `wageDayType(emp,date)` is the single rule, used by both the timesheet import and manual pay runs. With `employees.gets_ph_rate` true, a holiday pays `ph_rate` (2.25x base when blank). With it false, the day of the week alone decides the rate. New workers start unticked. `getDayTypeForDate` is the calendar day type only, so don't price wages from it. NDIS invoicing reads `VIC_HOLIDAYS` directly and must never read `gets_ph_rate`. A typed-hours run for an unticked worker with no ticked days saves `day_breakdown:[{type:'ph_meta',gets_ph_rate:false}]`, so its payslip keeps the rule it was paid under; older runs have no marker and render as before.
-- **Unpaid lunch (wages only).** An ordinary (non-sleepover) shift of **more than 5 clock hours** pays **30 minutes less**, at that shift's own day rate. It is judged per shift, never per day. Exactly 5.00h gets nothing, because the comparison is in whole minutes. Sleepovers are exempt; they stay flat allowance + active hours. The rule lives only in `UNPAID_BREAK_THRESHOLD_HRS = 5`, `UNPAID_BREAK_MINS = 30`, `unpaidBreakMinsFor` and `paidHrsAfterBreak` (~lines 1190–1206). Change it there or not at all. It is applied in:
-  - pay-run day grid, schedule-block cards (`buildDayGrid`, ~line 7412)
-  - pay-run manual entry cards (`prManualUpdate`, ~line 7512)
-  - holiday-hours estimate from schedule blocks (`checkPeriodHolidays`, ~line 2214)
-  - timesheet import: totals (`tsTotals`, ~line 12006), review display (~line 12245) and pricing (`tsPriceRun`, ~line 12624)
+- **Unpaid lunch (wages only).** An ordinary (non-sleepover) shift of **more than 5 clock hours** pays **30 minutes less**, at that shift's own day rate. It is judged per shift, never per day. Exactly 5.00h gets nothing, because the comparison is in whole minutes. Sleepovers are exempt; they stay flat allowance + active hours. The rule lives only in `UNPAID_BREAK_THRESHOLD_HRS = 5`, `UNPAID_BREAK_MINS = 30`, `unpaidBreakMinsFor` and `paidHrsAfterBreak`, all in `public/pay-core.js`. Change it there or not at all. It is applied in:
+  - pay-run day grid, schedule-block cards (`buildDayGrid`)
+  - pay-run manual entry cards (`prManualUpdate`)
+  - holiday-hours estimate from schedule blocks (`checkPeriodHolidays`)
+  - timesheet import: totals (`tsTotals`) and pricing (`priceTimesheetRun`), both in `pay-core.js`, and the Stage 2 review display
 
-  Saved runs keep paid hours in `hrs`, with `clock_hrs` and `unpaid_break_mins` beside them on the `day_breakdown` row (~lines 2598, 12887). The payslip prints "Xh less 30 min unpaid lunch" from those fields (~line 4349). NDIS invoicing never reads this rule.
+  Saved runs keep paid hours in `hrs`, with `clock_hrs` and `unpaid_break_mins` beside them on the `day_breakdown` row. The payslip prints "Xh less 30 min unpaid lunch" from those fields. NDIS invoicing never reads this rule.
 - `paygCalc(annualisedGross)` — ATO tax tables for PAYG withholding.
 - Pay calculation (`calcPay`-style logic ~line 1900+) handles weekday/Sat/Sun/PH hours, sleepover shifts (flat allowance × shifts + active OT), and super via `getSuperRate(periodEnd)`.
 - Pay run lifecycle: insert with `status:'processed'`, `wise_status:'pending'`; `syncPayRunWiseStatuses` advances `wise_status` when the matching Wise transfer settles; `reconcilePendingPayroll` writes settled runs into the cash book (pending runs land with `amount_out=0`), skipping Wise transfers already used in a prior reconciliation.
@@ -360,7 +397,7 @@ An instance's `month` always derives from its **transaction's date** (`expTxMont
 
 ## Key conventions
 
-- Vanilla JS only, all in one file, no build step.
+- Vanilla JS only, no build step. Everything is in `index.html` except the wage rules in `pay-core.js`.
 - `eid(id)` = `document.getElementById(id)`; `fmt(n)` formats AUD; `tod()` returns today as `YYYY-MM-DD`; `fmtDate(d)` returns `YYYY-MM-DD`.
 - Toasts: `showToast(msg, 'ok'|'err')`. Modals: `openXModal()` / `closeM('m-xxx')`. Sync indicator: `setSync('ok'|'saving'|'error')`.
 - Transaction refs auto-increment via `REF_PREFIXES` (~line 1098) / `getNextRef(description)`; `[recurring]` tag flags recurring entries.
@@ -456,6 +493,7 @@ Verified 2026-09-12 by probing the live schema as `anon` (`?select=<column>` ret
 
 | *(data fix, no file)* Lita's Employment line funding schedule | **RUN 2026-12-11 by Claude Code via Supabase MCP**, operator-authorised, as one guarded `DO` block: exactly one `budget_lines` element with id `bl-1796930877772`, updated only while its `funding_schedule` was `[]` and its `funding_opening_balance_override` null, raising unless 1 row changed. Set four quarterly `funding_schedule` rows of $6,725.04 (total $26,900.16, equal to `funding_amount`) and `funding_opening_balance_override` `{period_start 2026-11-17, remaining_amount 22225.16, as_of_date 2026-12-11}`. `bill_to` untouched. Read back afterwards: the other two lines unchanged, array order kept. The app's own schedule computation, run in Node on the stored values, gives Feb/May/Aug as prior-provider and Nov 2026 current with $22,225.16 available. Not checked in a signed-in browser. No `_migrations_applied` row (no file) |
 | `2026-12-20-employees-gets-ph-rate` | **RUN 2026-12-20 by Claude Code via Supabase MCP** (`apply_migration`, `begin`/`commit` stripped), operator-authorised (ledger `applied_at` 06:44:51 UTC, total 30). Adds `employees.gets_ph_rate boolean not null default false` with a column comment, and sets it true for Abdikadir A Aden, Naomi Jerobon and Hamza Osman, matched on id and name and guarded to exactly 3 rows. RLS unchanged. Verified afterwards: the column is `boolean`, not null, default `false`; exactly those three of 11 employees are ticked; ledger row present; still 66 pay runs. **Must be live before the matching `index.html` is pushed**, because the profile screen writes the column; the older `index.html` ignores it |
+| `2026-12-23-ledger-drafts` | **RUN 2026-12-23 by the operator in the SQL editor** (ledger `applied_by 'Moby (SQL editor)'`, `applied_at` 08:34 UTC), before the matching code was pushed. Checks, all true: before the run 10/10 (role check had the four roles; no table, column, ledger row or ledger entry yet; Lita's row found once), after it 12/12 for the table and access rules, and 8/8 for the limit and the row counts. `pay_runs` stayed at 66, `staff` at 2 and `participants` at 2; Lita's limit is 6500.00 and no other participant has one. Rollback: `migrations/2026-12-23-ledger-drafts-rollback.sql`, tested in PGlite to restore the schema and data exactly. Adds staff role `ledger`, `pay_run_drafts` (RLS: admin select, review-column update only; service role inserts) and `participants.fortnight_wage_limit` (Lita 6,500, guarded to her row). Tested 2026-12-23 against PGlite (real Postgres in WebAssembly) with Supabase's default grants mirrored: 31 checks, covering access per role, column grants, the pending and file-once indexes, and double approval. Not tested on Supabase. Paste into the SQL editor; the MCP declines `drop constraint`/`revoke`. **Not re-runnable** as is (the constraint swap and `create policy`). Must run before the matching `index.html` and `ledger.js` are pushed |
 | `2026-12-22-invoice-ledger-line-items` | **RUN 2026-12-22 by Claude Code via Supabase MCP** (`apply_migration`, `begin`/`commit` stripped), operator-authorised. Adds `invoice_ledger.line_items jsonb`, nullable, no default. RLS unchanged. **Must be live before the matching `index.html` is pushed**, because that code refuses to save a ledger entry whose line items can't be stored |
 | *(data fix, no file)* INV-CF-20261206 line items | **RUN 2026-12-22 by Claude Code via Supabase MCP**, operator-authorised, as one `DO` block guarded on id, ref, amount, null `line_items`, both subtotals and exactly 1 row. Set `line_items` on `501c30ba-cfb1-4f70-8f1b-bfb82e23a517` to the PDF's 22 rows: CORE-CP/ASC $2,614.98, Employment $335.48. The app's own functions, run in Node on the live values, give for 17 Nov 2026 – 16 Feb 2027: Core received $8,180.72 → $7,845.24, Employment $0 → $335.48 with $21,889.68 remaining, SIL and Abdi unchanged, nothing Unattributed. Employment's $22,225.16 opening balance is the takeover figure and does not include these two shifts (operator, 2026-12-22) |
 
@@ -511,3 +549,4 @@ Two things follow from it:
 14. **Invoice double-fire.** `confirmWisePayment()` and `manualMarkPaid()` (invoice ledger, not payroll) are known to run twice on a double-click. Not yet investigated.
 15. **Real Wise transfer status for payroll — to propose, not approved.** Read each payout's actual state from Wise `v1/transfers` (needs `v1/transfers` added to `wise.js`'s allow-list) so a run becomes `delivered`/`paid` only once Wise reports the transfer sent, not when the balance is debited. Related, same path: `getWiseStatusForPayRun` matches on amount and date only (its name check never excludes) and claims nothing, so two workers with equal net pay can both match one debit; and the paid write in `syncPayRunWiseStatuses` has no `.eq('status','processed')` guard. Status logic was deliberately left unchanged on 2026-11-15.
 16. ~~**Combined invoice payment split**~~ — **BUILT 2026-12-22.** See "Combined invoice payment split".
+17. **A same-time clock-in and clock-out reads as 24 hours.** `ctShiftDuration` adds a day whenever out ≤ in, so a 09:00→09:00 punch prices as 23.5 paid hours, and the `zero-duration` check can never fire. This is the old behaviour, found 2026-12-23 and not changed. `tscIssues` now warns (`long_shift`) on any non-sleepover shift of 16h or more. Fixing the pricing needs the operator's decision.

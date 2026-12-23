@@ -394,6 +394,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
   </div>
   <div class="page" id="page-payroll">
     <div class="section-header"><div class="section-title">Payroll</div><div style="display:flex;gap:8px;align-items:center"><span id="pr-wise-last" class="td-muted" style="display:none;font-size:11px;white-space:nowrap"></span><button class="btn btn-outline btn-sm" onclick="refreshWiseTransfers()" style="border-color:#9fe870;color:#7ab648" title="Refresh Wise transfer statuses"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:3px"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>Wise</button><button class="btn btn-outline btn-sm" onclick="exportPaymentFile('revolut')" style="border-color:#7b61ff;color:#7b61ff">Revolut</button><button class="btn btn-outline btn-sm" onclick="exportPaymentFile('wise')" style="border-color:#9fe870;color:#7ab648">Wise</button><button class="btn btn-outline btn-sm" onclick="exportPaymentFile('generic')" style="border-color:var(--gold-dim);color:var(--gold)">Generic CSV</button><button class="btn btn-green" onclick="openPayModal()">+ New pay run</button></div></div>
+    <div id="pr-drafts"></div>
     <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr)">
       <div class="kpi"><div class="kpi-label">Gross paid (YTD)</div><div class="kpi-val green" id="pr-gross">--</div></div>
       <div class="kpi"><div class="kpi-label">PAYG withheld (YTD)</div><div class="kpi-val red" id="pr-tax">--</div></div>
@@ -1097,6 +1098,8 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
     <div id="ts-stage-2" style="display:none;flex:1;overflow-y:auto;min-height:0">
       <div id="ts-period-header" style="font-weight:700;font-size:14px;margin-bottom:4px;padding-top:4px"></div>
       <div id="ts-period-warn" style="display:none;background:rgba(251,191,36,.1);border:1px solid rgba(251,191,36,.4);border-radius:var(--r);padding:8px 12px;font-size:12px;color:#f59e0b;margin-bottom:10px"></div>
+      <div id="ts-draft-note" style="display:none;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.3);border-radius:var(--r);padding:8px 12px;font-size:12px;color:var(--text2);margin-bottom:10px"></div>
+      <div id="ts-limit-alerts"></div>
       <div id="ts-review-body"></div>
       <details id="ts-errors-section" style="display:none;margin-top:10px">
         <summary style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text3);cursor:pointer;letter-spacing:.04em">Could not parse</summary>
@@ -1110,6 +1113,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
 
     <!-- Stage 3: Confirm -->
     <div id="ts-stage-3" style="display:none;flex:1;overflow-y:auto;min-height:0">
+      <div id="ts-limit-alerts-3"></div>
       <div id="ts-confirm-body"></div>
     </div>
 
@@ -1147,6 +1151,7 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
       <button id="ts-btn-back" class="btn btn-outline" style="display:none" onclick="tsBack()">&#8592; Back</button>
       <span style="flex:1"></span>
       <span id="ts-blocker-count" style="font-size:11px;color:var(--text3);margin-right:12px"></span>
+      <button id="ts-btn-reject" class="btn btn-outline" style="display:none;margin-right:8px;color:var(--out);border-color:var(--out)" onclick="tsRejectDraft()">Reject draft</button>
       <button id="ts-btn-next" class="btn btn-primary" style="display:none" onclick="tsGoToConfirm()">Review &amp; generate &#8594;</button>
       <button id="ts-btn-create" class="btn btn-green" style="display:none" onclick="tsCreatePayRuns()">Create pay runs</button>
     </div>
@@ -1156,6 +1161,8 @@ input[type=checkbox]:not([id=tx-recurring]):disabled{opacity:.4;cursor:not-allow
 <div class="toast" id="toast"></div>
 </div>
 </div>
+<script src="pay-core.js"></script>
+<script src="ts-core.js"></script>
 <script>var SURL = 'https://bhqjsqwbsbhjuhjwxwcp.supabase.co';
 var SKEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJocWpzcXdic2JoanVoand4d2NwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4NzM3ODIsImV4cCI6MjA5MTQ0OTc4Mn0.K4X9VClrSfnvSSAZE1LMwQPWVo9fdycx1SyIJBSQ8Xw';
 
@@ -1163,10 +1170,6 @@ var sb2 = supabase.createClient(SURL, SKEY);
 var MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 var SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 var YEAR = new Date().getFullYear();
-function getSuperRate(periodEnd){
-  // Superannuation Guarantee: 11.5% for periods ending before 1 Jul 2026, 12% from 1 Jul 2026.
-  return (periodEnd && periodEnd >= '2026-07-01') ? 0.12 : 0.115;
-}
 var SUPER_RATE = 0.115; // legacy constant — use getSuperRate(periodEnd) wherever period is known
 // ── NDIS Sleepover (PAPL 2025-26) ───────────────────────────────────────────────────────────────────────
 // Flat rate per inactive overnight shift (MMM 1-5). Named constant — do NOT hardcode.
@@ -1178,32 +1181,6 @@ var NDIS_SLEEPOVER_ACTIVE_INCLUDED_HRS = 2;
 // FALLBACK ONLY: _buildInvLines bills a budget line's own 'sleepover' rate row
 // first; these apply only to a line with no such row.
 var NDIS_SLEEPOVER_CODES = {core:'01_010_0107_1_1',sil:'01_820_0138_1_1',community:'01_010_0107_1_1',employment:'01_010_0107_1_1',custom:'01_010_0107_1_1'};
-// SCHADS Award: flat allowance per overnight shift (not per hour).
-var SCHADS_SLEEPOVER_ALLOWANCE = 58.69;
-// Minimum overtime hours paid for any active work performed during a sleepover shift.
-var SCHADS_SLEEPOVER_ACTIVE_MIN_HRS = 1;
-// Employee travel reimbursement rate ($/km) — paid to the WORKER for logged
-// driving, applied to import + manual pay runs. Deliberately separate from the
-// NDIS participant-plan travel BILLING rates in _buildInvLines/blRate (which
-// bill the participant's plan, a different concept — do not merge them).
-var EMPLOYEE_TRAVEL_KM_RATE = 0.99;
-// Unpaid lunch: an ordinary (non-sleepover) shift of MORE than 5 clock hours
-// has 30 minutes deducted from paid hours, at that shift's own day rate.
-// Judged per shift, never per day. Exactly 5.00h gets nothing. Payroll only:
-// NDIS invoicing does not read this.
-var UNPAID_BREAK_THRESHOLD_HRS = 5;
-var UNPAID_BREAK_MINS = 30;
-// Minutes of unpaid lunch for one ordinary shift of clockHrs. Compared in
-// whole minutes so float noise can't push exactly 5.00h over the line.
-function unpaidBreakMinsFor(clockHrs){
-  var mins=Math.round((parseFloat(clockHrs)||0)*60);
-  return mins>UNPAID_BREAK_THRESHOLD_HRS*60?UNPAID_BREAK_MINS:0;
-}
-// Paid hours for one ordinary shift after the unpaid lunch.
-function paidHrsAfterBreak(clockHrs){
-  var h=parseFloat(clockHrs)||0;
-  return +(h-unpaidBreakMinsFor(h)/60).toFixed(2);
-}
 var pendingExportPlatform = null;
 var S = {tx:[],emps:[],runs:[],participants:[],dd:{description:[],type:[]},curMonth:new Date().getMonth(),editEmpId:null,ddField:null,ddTargetId:null,ch:{},wiseTransfers:[],invoiceLedger:[],_lastGenInvoice:null,shiftTypes:[],scheduleBlocks:[],tsNameMap:[],recurringExpenses:[],recurringInstances:[],dismissedCandidates:[],expMonth:null,cbYear:YEAR,plYear:YEAR,role:null,staff:null};
 
@@ -1270,13 +1247,6 @@ function showToast(msg,type){
 }
 function closeM(id){eid(id).style.display='none';}
 function dkc(id){if(S.ch[id]){try{S.ch[id].destroy();}catch(e){}delete S.ch[id];}}
-function paygCalc(a){
-  if(a<=18200)return 0;
-  if(a<=45000)return(a-18200)*0.19;
-  if(a<=135000)return 5092+(a-45000)*0.325;
-  if(a<=190000)return 29467+(a-135000)*0.37;
-  return 50067+(a-190000)*0.45;
-}
 
 function nav(p){
   if(!canAccess(p)) p='dashboard';
@@ -1470,6 +1440,8 @@ async function loadAll(){
     try{var riRes=await sb2.from('recurring_expense_instances').select('*').order('month',{ascending:false});if(riRes.error){S.recurringInstances=[];if(tsTableMissing(riRes.error))S._recurringInstTableMissing=true;console.warn('[loadAll] recurring_expense_instances:',riRes.error.message);}else{S.recurringInstances=riRes.data||[];}}catch(e){S.recurringInstances=[];console.warn('[loadAll] recurring_expense_instances load error:',e);}
     try{var dcRes=await sb2.from('dismissed_recurring_candidates').select('*').order('created_at',{ascending:true});if(dcRes.error){S.dismissedCandidates=[];if(tsTableMissing(dcRes.error))S._dismissedCandTableMissing=true;console.warn('[loadAll] dismissed_recurring_candidates:',dcRes.error.message);}else{S.dismissedCandidates=dcRes.data||[];}}catch(e){S.dismissedCandidates=[];console.warn('[loadAll] dismissed_recurring_candidates load error:',e);}
     try{var nmRes=await sb2.from('timesheet_name_map').select('*').order('created_at',{ascending:true});if(nmRes.error){S.tsNameMap=[];if(tsTableMissing(nmRes.error))S._nameMapTableMissing=true;console.warn('[loadAll] timesheet_name_map:',nmRes.error.message);}else{S.tsNameMap=nmRes.data||[];}}catch(e){S.tsNameMap=[];console.warn('[loadAll] timesheet_name_map load error:',e);}
+    S.payRunDrafts=[];
+    if(isAdmin()){try{var drRes=await sb2.from('pay_run_drafts').select('id,period_start,period_end,file_name,status,submitted_at,rows,preview,issues,blocking_count,alerts').eq('status','pending').order('submitted_at',{ascending:false});if(drRes.error){if(tsTableMissing(drRes.error))S._draftsTableMissing=true;else console.warn('[loadAll] pay_run_drafts:',drRes.error.message);}else{S.payRunDrafts=drRes.data||[];}}catch(e){console.warn('[loadAll] pay_run_drafts load error:',e);}}
     setSync('ok');
     eid('errBox').style.display='none';
     renderDash();
@@ -2656,6 +2628,7 @@ async function savePayRun(){
   scheduleWisePayrunRechecks();
 }
 function renderPR(){
+  renderPrDrafts();
   eid('pr-gross').textContent=fmt(S.runs.reduce(function(s,r){return s+(+r.gross_pay||0);},0));
   eid('pr-tax').textContent=fmt(S.runs.reduce(function(s,r){return s+(+r.tax_withheld||0);},0));
   eid('pr-super').textContent=fmt(S.runs.reduce(function(s,r){return s+(+r.super_amount||0);},0));
@@ -4841,59 +4814,6 @@ function closePayPeriodPicker() {
 // Fortnightly anchor: pay periods end every second Sunday
 // Using 2025-01-05 (a Sunday) as the anchor point
 
-// ── Victoria public holidays (source: business.vic.gov.au) ──
-var VIC_HOLIDAYS = {
-  // 2025
-  '2025-01-01': "New Year's Day",
-  '2025-01-27': "Australia Day",
-  '2025-03-10': "Labour Day",
-  '2025-04-18': "Good Friday",
-  '2025-04-19': "Saturday before Easter",
-  '2025-04-20': "Easter Sunday",
-  '2025-04-21': "Easter Monday",
-  '2025-04-25': "ANZAC Day",
-  '2025-06-09': "King's Birthday",
-  '2025-09-26': "AFL Grand Final Friday",
-  '2025-11-04': "Melbourne Cup",
-  '2025-12-25': "Christmas Day",
-  '2025-12-26': "Boxing Day",
-  // 2026
-  '2026-01-01': "New Year's Day",
-  '2026-01-26': "Australia Day",
-  '2026-03-09': "Labour Day",
-  '2026-04-03': "Good Friday",
-  '2026-04-04': "Saturday before Easter",
-  '2026-04-05': "Easter Sunday",
-  '2026-04-06': "Easter Monday",
-  '2026-04-25': "ANZAC Day",
-  '2026-06-08': "King's Birthday",
-  '2026-09-25': "AFL Grand Final Friday",
-  '2026-11-03': "Melbourne Cup",
-  '2026-12-25': "Christmas Day",
-  '2026-12-26': "Boxing Day",
-  '2026-12-28': "Boxing Day (observed)",
-  // 2027
-  '2027-01-01': "New Year's Day",
-  '2027-01-26': "Australia Day",
-  '2027-03-08': "Labour Day",
-  '2027-03-26': "Good Friday",
-  '2027-03-27': "Saturday before Easter",
-  '2027-03-28': "Easter Sunday",
-  '2027-03-29': "Easter Monday",
-  '2027-04-25': "ANZAC Day",
-  '2027-04-26': "ANZAC Day (observed Monday)",
-  '2027-06-14': "King's Birthday",
-  '2027-09-24': "AFL Grand Final Friday",
-  '2027-11-02': "Melbourne Cup",
-  '2027-12-25': "Christmas Day",
-  '2027-12-26': "Boxing Day",
-  '2027-12-27': "Christmas Day (observed Monday)",
-  // 2028
-  '2028-01-01': "New Year's Day",
-  '2028-01-03': "New Year's Day (observed Monday)",
-  '2028-01-26': "Australia Day",
-  '2028-03-13': "Labour Day"
-};
 
 var ANCHOR_MONDAY = new Date('2025-01-06T00:00:00'); // Periods: Mon-Sun, 14 days
 
@@ -4913,11 +4833,6 @@ function getPayPeriodStartEnd(periodIdx) {
   return { start: start, end: end };
 }
 
-function fmtDate(d) {
-  // Use local date to avoid UTC offset issues
-  var y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,'0'), day=String(d.getDate()).padStart(2,'0');
-  return y+'-'+m+'-'+day;
-}
 
 // Pay periods always end on a Sunday; wages actually land in the account
 // the following Friday. Returns that Friday as an ISO date (YYYY-MM-DD).
@@ -5921,58 +5836,12 @@ async function saveParticipant(){
   showToast(dirty ? 'Participant saved (cleaned hidden characters from pasted data)' : 'Participant saved', 'ok');
 }
 
+// Rates for a block, by employee id. The rule itself is blockRateForEmp in pay-core.js.
 function resolveBlockRate(block, employeeId){
-  if(!block) return {hourly:null,flat:null};
   var emp = employeeId ? (S.emps||[]).find(function(e){return e.id===employeeId;}) : null;
-  var hourly = null;
-  var flat = null;
-  if(block.hourly_rate_source==='manual') hourly = parseFloat(block.manual_hourly_rate)||null;
-  else if(emp){ hourly = parseFloat(emp.pay_rate)||null; }
-  if(block.flat_rate_source==='manual') flat = parseFloat(block.manual_flat_rate)||null;
-  else if(emp){ flat = resolveSleepoverFlatRate(emp); }
-  return {hourly:hourly, flat:flat};
+  return blockRateForEmp(block, emp);
 }
 
-function sleepoverActiveSegmentDay(date, startTime, endTime, activeHrs, activeStart, activeEnd){
-  // Returns the calendar day the active segment of a sleepover-style shift
-  // actually falls on — which is what decides the day-type rate it prices at.
-  //
-  // When the caller knows where the active window really sits (a block's
-  // active_start/active_end, persisted since 2026-09-18-schedule-block-split-
-  // times), that window is used as configured. Only when those are absent —
-  // legacy blocks saved before that migration, or an imported shift with no
-  // matched block — does this fall back to assuming the active segment sits at
-  // the START of the shift. That matches how the operator actually rosters
-  // these (every live sleepover block has active_start = start_time), so an
-  // unconfigured 21:00–06:00 Saturday sleepover prices its active hour at the
-  // Saturday rate rather than Sunday's.
-  //
-  // Either way, a segment straddling midnight lands on the day holding the
-  // majority of it, and a tie goes to the later (handover) day.
-  var activeDay = new Date(date);
-  if(!(activeHrs>0)) return activeDay;
-  var startAbs = getTimeMinutes(startTime)||0;
-  var endAbs = getTimeMinutes(endTime)||0;
-  if(endAbs<=startAbs) endAbs += 1440;
-  var segStartAbs, segEndAbs;
-  var aStart = getTimeMinutes(activeStart);
-  var aEnd = getTimeMinutes(activeEnd);
-  if(aStart!==null && aEnd!==null){
-    // Configured window, placed on the shift's own timeline: an active window
-    // whose clock time falls before the shift starts belongs to the next day.
-    segStartAbs = aStart;
-    if(segStartAbs < startAbs) segStartAbs += 1440;
-    segEndAbs = aEnd;
-    if(segEndAbs <= segStartAbs) segEndAbs += 1440;
-  } else {
-    segStartAbs = startAbs;
-    segEndAbs = startAbs + activeHrs*60;
-  }
-  var minsAfterMidnight = Math.max(0, segEndAbs - Math.max(segStartAbs, 1440));
-  var minsBeforeMidnight = Math.max(0, Math.min(segEndAbs, 1440) - segStartAbs);
-  if(minsAfterMidnight >= minsBeforeMidnight) activeDay.setDate(activeDay.getDate()+1);
-  return activeDay;
-}
 
 function computeSleepoverSplitForDate(block, emp, date){
   // Splits a flat-rated (sleepover) shift into its two paid components:
@@ -6101,40 +5970,7 @@ function getScheduleStartBlocksForEmployeeOnDate(empId, date){
   });
 }
 
-function getEmployeeDayRate(emp, dayType){
-  if(!emp) return 0;
-  var base = parseFloat(emp.pay_rate)||0;
-  if(dayType==='holiday') return parseFloat(emp.ph_rate)||+(base*2.25).toFixed(2);
-  if(dayType==='saturday') return parseFloat(emp.sat_rate)||+(base*1.5).toFixed(2);
-  if(dayType==='sunday') return parseFloat(emp.sun_rate)||+(base*2).toFixed(2);
-  return base;
-}
 
-// ── THE public-holiday rule for wages ──
-// employees.gets_ph_rate ("Gets public holiday rate" on the profile) decides
-// whether a worker's pay sees public holidays at all. Ticked: a holiday is
-// day type 'holiday' (ph_rate, or 2.25x when blank). Not ticked: the day of the
-// week alone decides. Every wage path asks wageDayType; don't test VIC_HOLIDAYS
-// directly in pay code. NDIS invoicing never calls this: it bills the price
-// guide's public holiday rate whatever the worker is paid.
-function empGetsPhRate(emp){ return !!emp && emp.gets_ph_rate===true; }
-function wageDayType(emp, date){
-  var t = getDayTypeForDate(date);
-  if(t!=='holiday' || empGetsPhRate(emp)) return t;
-  var d = date.getDay();
-  return d===6 ? 'saturday' : d===0 ? 'sunday' : 'weekday';
-}
-
-// Calendar day type. Pay code must use wageDayType above instead.
-function getDayTypeForDate(date){
-  if(!date) return 'weekday';
-  var ds = fmtDate(date);
-  if(VIC_HOLIDAYS[ds]) return 'holiday';
-  var d = date.getDay();
-  if(d===6) return 'saturday';
-  if(d===0) return 'sunday';
-  return 'weekday';
-}
 
 function getScheduleHoursForEmployeeOnDate(empId, date){
   var blocks = getScheduleBlocksForEmployeeOnDate(empId, date);
@@ -6238,12 +6074,6 @@ function toggleScheduleDay(btn){
   btn.classList.toggle('btn-outline');
 }
 
-function getTimeMinutes(value){
-  if(!value) return null;
-  var parts = String(value).split(':');
-  if(parts.length < 2) return null;
-  return parseInt(parts[0]||0)*60 + parseInt(parts[1]||0);
-}
 
 function getTimeRangeHours(startValue, endValue){
   var start = getTimeMinutes(startValue);
@@ -6675,99 +6505,11 @@ async function deleteShiftType(id){
 // raw {date, job, in, out, crossesMidnight, travelKm} shifts — everything
 // downstream (ctEnrichResults, matching, Stage 2/3, tsCreatePayRuns) is
 // format-agnostic and unchanged.
+// The parser, the matchers and the review issues live in ts-core.js, shared
+// with the Ledger function. Only the browser file read stays here.
 
-// Normalise a sheet date cell to YYYY-MM-DD. VERIFIED against the sample files:
-// sheet_to_json({raw:false}) returns the cell's DISPLAY format, which in the
-// Connecteam template is DD/MM/YYYY — dateNF does not override it. Handle
-// DD/MM/YYYY, ISO, and Date objects defensively.
-function xlNormDate(v){
-  if(v==null||v==='')return '';
-  if(v instanceof Date){
-    return v.getFullYear()+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');
-  }
-  var s=String(v).trim();
-  var dmy=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if(dmy)return dmy[3]+'-'+dmy[2].padStart(2,'0')+'-'+dmy[1].padStart(2,'0');
-  var iso=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if(iso)return iso[1]+'-'+iso[2]+'-'+iso[3];
-  return '';
-}
-
-// Normalise a time cell to HH:MM. Samples give 'HH:MM' strings already;
 // defensively also handle H:MM and Excel numeric day-fractions.
-function xlNormTime(v){
-  if(v==null||v==='')return '';
-  if(typeof v==='number'&&isFinite(v)){
-    var mins=Math.round(v*24*60);
-    return String(Math.floor(mins/60)).padStart(2,'0')+':'+String(mins%60).padStart(2,'0');
-  }
-  var m=String(v).trim().match(/^(\d{1,2}):(\d{2})/);
-  if(m)return m[1].padStart(2,'0')+':'+m[2];
-  return '';
-}
 
-// Parse a sheet (array-of-arrays) into ctParsePDF-shaped results, one per
-// employee block. Pure/testable — the Node harness exercises this exact logic.
-function xlParseRows(rows, fileName){
-  var mk=function(err){return {fileName:fileName,employeeName:null,periodStart:null,periodEnd:null,rawShifts:[],incomplete:[],error:err};};
-  if(!rows||!rows.length)return [mk('Empty sheet')];
-  var header=rows[0].map(function(h){return String(h==null?'':h).trim();});
-  var col={};
-  ['First name','Last name','Job','Start Date','Start time','End Date','End time','Shift hours','Record your Travel(Km)'].forEach(function(name){
-    col[name]=header.indexOf(name);
-  });
-  // End Date is mandatory — midnight-crossing is a direct field read with it.
-  // Without it, fail loudly rather than falling back to duration inference.
-  if(col['End Date']===-1){
-    return [mk('Missing "End Date" column — re-export using the current Connecteam template')];
-  }
-  var missing=['First name','Last name','Job','Start Date','Start time','End time','Shift hours'].filter(function(n){return col[n]===-1;});
-  if(missing.length){
-    return [mk('Missing column(s): '+missing.join(', ')+' — re-export using the current Connecteam template')];
-  }
-  // Period from the filename pattern; fall back to min/max Start Date.
-  var periodStart=null,periodEnd=null;
-  var fm=String(fileName||'').match(/NSS_TIMESHEETS_(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})/);
-  if(fm){periodStart=fm[1];periodEnd=fm[2];}
-  else{
-    var ds=[];
-    rows.slice(1).forEach(function(r){var d=xlNormDate(r[col['Start Date']]);if(d)ds.push(d);});
-    ds.sort();
-    if(ds.length){periodStart=ds[0];periodEnd=ds[ds.length-1];}
-  }
-  var results=[],cur=null;
-  var cell=function(r,name){var i=col[name];return i===-1?'':String(r[i]==null?'':r[i]).trim();};
-  rows.slice(1).forEach(function(r){
-    var first=cell(r,'First name'),last=cell(r,'Last name');
-    if(first||last){
-      // Employee header row → new block
-      cur={fileName:fileName,employeeName:(first+' '+last).trim(),periodStart:periodStart,periodEnd:periodEnd,rawShifts:[],incomplete:[],error:null};
-      results.push(cur);
-      return;
-    }
-    if(!cur)return; // stray shift row before any header — ignore
-    var startDate=xlNormDate(r[col['Start Date']]);
-    if(!startDate)return; // blank spacer row
-    var job=cell(r,'Job');
-    var inT=xlNormTime(r[col['Start time']]);
-    var endDate=xlNormDate(r[col['End Date']]);
-    var outT=xlNormTime(r[col['End time']]);
-    var shiftHrs=cell(r,'Shift hours');
-    if(!endDate||!outT||!shiftHrs){
-      // Still clocked in at export time — surface, never crash or silently drop.
-      cur.incomplete.push({job:job,date:startDate,startTime:inT});
-      return;
-    }
-    var kmRaw=col['Record your Travel(Km)']===-1?'':cell(r,'Record your Travel(Km)');
-    cur.rawShifts.push({
-      date:startDate,job:job,'in':inT,out:outT,
-      crossesMidnight:endDate!==startDate,
-      travelKm:parseFloat(kmRaw)||0
-    });
-  });
-  if(!results.length)return [mk('No employee rows found in sheet')];
-  return results;
-}
 
 // Browser wrapper: read one .xlsx File into the array-of-arrays xlParseRows
 // expects, then delegate. Returns an ARRAY (one entry per employee block, or a
@@ -6788,76 +6530,8 @@ async function xlParseExcelTimesheet(file){
   }
 }
 
-// Validate that all parsed results share the same period; return a warning string or null.
-function ctValidatePeriods(results){
-  var periods=[];
-  results.forEach(function(r){
-    if(r.periodStart&&r.periodEnd){
-      var key=r.periodStart+'|'+r.periodEnd;
-      if(periods.indexOf(key)===-1)periods.push(key);
-    }
-  });
-  if(periods.length>1){
-    return 'Files span multiple periods: '+periods.map(function(p){
-      var pp=p.split('|');return pp[0]+' – '+pp[1];
-    }).join(', ')+'. Verify all files are from the same fortnight.';
-  }
-  return null;
-}
-
-// ── Step 3: Merge + Matching logic ──────────────────────────────────────────
-
-// ---- 3a. Midnight merge ----
-
-function ctNormName(name){
-  return String(name||'').toLowerCase().replace(/\s+/g,' ').trim();
-}
-
-// Local-time date arithmetic — adds n days to 'YYYY-MM-DD', no UTC parsing.
-function ctAddDay(dateStr,n){
-  var p=dateStr.split('-');
-  var d=new Date(parseInt(p[0]),parseInt(p[1])-1,parseInt(p[2])+n);
-  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
-}
-
-// Duration in decimal hours; handles overnight (out ≤ in after midnight).
-function ctShiftDuration(inTime,outTime,crossesMidnight){
-  var ip=inTime.split(':').map(Number);
-  var op=outTime.split(':').map(Number);
-  var inM=ip[0]*60+ip[1];
-  var outM=op[0]*60+op[1];
-  if(crossesMidnight||outM<=inM)outM+=1440;
-  return(outM-inM)/60;
-}
-
-// (ctMidnightMerge removed — Excel rows are already one complete shift each,
-// with their own Start Date + End Date, so no re-stitching is needed.)
-
-// ---- 3b. Employee matching ----
-
-// Returns {status:'mapped'|'ignored'|'auto'|'unknown', employee_id, candidate, candidates}
-function ctMatchEmployee(normalizedName){
-  // 1. Check saved name map
-  var saved=(S.tsNameMap||[]).find(function(m){return m.connecteam_name===normalizedName;});
-  if(saved){
-    if(saved.ignored)return{status:'ignored',employee_id:null};
-    return{status:'mapped',employee_id:saved.employee_id};
-  }
-  // 2. Auto-match against active employees
-  var nameToks=normalizedName.split(' ').filter(function(t){return t.length>0;});
-  var candidates=(S.emps||[]).filter(function(e){
-    var en=ctNormName(e.name);
-    if(en===normalizedName)return true;
-    // First + last token match (middle initials in filename or employee record)
-    var et=en.split(' ').filter(function(t){return t.length>0;});
-    if(nameToks.length>=2&&et.length>=2){
-      if(nameToks[0]===et[0]&&nameToks[nameToks.length-1]===et[et.length-1])return true;
-    }
-    return false;
-  });
-  if(candidates.length===1)return{status:'auto',employee_id:candidates[0].id,candidate:candidates[0]};
-  return{status:'unknown',employee_id:null,candidates:candidates};
-}
+// ── Matching: rules in ts-core.js; these wrappers pass in app state ─────────
+function ctMatchEmployee(normalizedName){ return tscMatchEmployee(normalizedName, S.tsNameMap, S.emps); }
 
 // Upsert a resolved employee-name mapping into Supabase + S.tsNameMap.
 // Called from the review modal when the operator picks or ignores an employee.
@@ -6893,190 +6567,16 @@ async function ctSaveNameMap(connecteamName,employeeId,ignored){
   return true;
 }
 
-// ---- 3c. Participant matching ----
+function ctMatchParticipant(jobStr){ return tscMatchParticipant(jobStr, S.participants); }
 
-// Case-insensitive token overlap between job string and participant names.
-// Tokens shorter than 3 chars are considered trivial (filters out "A", "Mc" etc.).
-function ctMatchParticipant(jobStr){
-  var jobToks=jobStr.toLowerCase().split(/\s+/).filter(function(t){return t.length>2;});
-  if(!jobToks.length)return{status:'none',participantId:null,candidates:[]};
-  var matches=[];
-  (S.participants||[]).forEach(function(p){
-    var ptToks=p.name.toLowerCase().split(/\s+/);
-    var hit=jobToks.some(function(jt){return ptToks.indexOf(jt)!==-1;});
-    if(hit)matches.push(p);
-  });
-  if(matches.length===1)return{status:'confident',participantId:matches[0].id,candidates:matches};
-  if(matches.length>1)return{status:'ambiguous',participantId:null,candidates:matches};
-  return{status:'none',participantId:null,candidates:[]};
-}
+function ctMatchShiftType(shift,participantId){ return tscMatchShiftType(shift, participantId, S.scheduleBlocks); }
 
-// ---- 3d. Shift-type matching ----
-
-function ctTimeToMins(hhmm){
-  var p=hhmm.split(':').map(Number);return p[0]*60+p[1];
-}
-
-// Match a merged shift against a participant's active shift types.
-// Returns {status:'confident'|'suggested'|'unmatched', shiftTypeId, shiftKind}
-function ctMatchShiftType(shift,participantId){
-  // Matches against schedule_blocks (the weekly schedule) — shift_types is legacy.
-  // A block that doesn't run on the shift's actual day of week is not a
-  // candidate at all, no matter how well its time window lines up.
-  var dowIdx=null;
-  if(shift&&shift.date){
-    var dp=String(shift.date).split('-');
-    if(dp.length===3){
-      var dd=new Date(parseInt(dp[0]),parseInt(dp[1])-1,parseInt(dp[2]));
-      if(!isNaN(dd.getTime()))dowIdx=dd.getDay();
-    }
-  }
-  var types=(S.scheduleBlocks||[]).filter(function(t){
-    if(t.participant_id!==participantId||t.active===false)return false;
-    if(dowIdx!==null&&(!Array.isArray(t.days_of_week)||t.days_of_week.indexOf(dowIdx)===-1))return false;
-    return true;
-  });
-  if(!types.length)return{status:'unmatched',shiftTypeId:null,shiftKind:null};
-
-  var sInM=ctTimeToMins(shift['in']);
-  var sOutM=ctTimeToMins(shift.out);
-  // Normalise overnight shift
-  if(shift.crossesMidnight||sOutM<=sInM)sOutM+=1440;
-
-  var scored=types.map(function(t){
-    var tStart=ctTimeToMins(t.start_time);
-    var tEnd=ctTimeToMins(t.end_time);
-    if(tEnd<=tStart)tEnd+=1440; // overnight type window
-
-    // Try shift at ±24h offsets to handle cross-midnight alignment
-    var best=null;
-    [-1440,0,1440].forEach(function(offset){
-      var si=sInM+offset,so=sOutM+offset;
-      var sd=Math.abs(si-tStart),ed=Math.abs(so-tEnd);
-      if(!best||sd+ed<best.startDelta+best.endDelta)best={startDelta:sd,endDelta:ed};
-    });
-    return{type:t,startDelta:best.startDelta,endDelta:best.endDelta,total:best.startDelta+best.endDelta};
-  });
-  scored.sort(function(a,b){return a.total-b.total;});
-
-  // Confident: best candidate has both deltas within its own tolerance
-  var confident=scored.filter(function(sc){
-    var tol=parseInt(sc.type.tolerance_mins)||60;
-    return sc.startDelta<=tol&&sc.endDelta<=tol;
-  });
-  if(confident.length>0){
-    var w=confident[0];
-    return{status:'confident',shiftTypeId:w.type.id,shiftKind:w.type.shift_kind};
-  }
-
-  // Suggested: exactly one type within 3× its tolerance
-  var suggested=scored.filter(function(sc){
-    var tol=parseInt(sc.type.tolerance_mins)||60;
-    return sc.startDelta<=tol*3&&sc.endDelta<=tol*3;
-  });
-  if(suggested.length===1){
-    return{status:'suggested',shiftTypeId:suggested[0].type.id,shiftKind:suggested[0].type.shift_kind};
-  }
-
-  return{status:'unmatched',shiftTypeId:null,shiftKind:null};
-}
-
-// ---- Full enrichment pipeline ----
-
-// Takes an array of ctParsePDF results, returns enriched import items:
-// [{fileName, employeeName, periodStart, periodEnd, empMatch, shifts:[...], error}]
-// Each shift: {date, job, in, out, crossesMidnight, duration, included,
-//              participantId, participantStatus, participantCandidates,
-//              shiftTypeId, shiftTypeStatus, shiftKind, activeMins, warning}
 function ctEnrichResults(parsedResults){
-  // Detect duplicate employees across files
-  var nameCount={};
-  parsedResults.forEach(function(pr){
-    if(!pr.employeeName)return;
-    var n=ctNormName(pr.employeeName);
-    nameCount[n]=(nameCount[n]||0)+1;
-  });
-
-  return parsedResults.map(function(pr){
-    var normName=ctNormName(pr.employeeName||'');
-    var empMatch=ctMatchEmployee(normName);
-
-    // Flag duplicate exports (same employee in 2+ files)
-    if(nameCount[normName]>1){
-      empMatch.dupError=true;
-    }
-
-    // Excel rows are already complete shifts (own Start Date + End Date), so
-    // they pass straight through — no midnight re-stitching needed.
-    var merged=pr.rawShifts||[];
-
-    // Enrich each shift
-    var shifts=merged.map(function(s){
-      var dur=ctShiftDuration(s['in'],s.out,s.crossesMidnight);
-      // Zero / negative duration → flag, exclude by default
-      var warning=null;
-      if(dur<=0){warning='zero-duration';}
-
-      var ptRes=ctMatchParticipant(s.job);
-      var stRes={status:'unmatched',shiftTypeId:null,shiftKind:null};
-      if(ptRes.status==='confident'&&ptRes.participantId){
-        stRes=ctMatchShiftType(s,ptRes.participantId);
-      }
-
-      return{
-        date:s.date,
-        job:s.job,
-        'in':s['in'],
-        out:s.out,
-        crossesMidnight:s.crossesMidnight,
-        duration:dur,
-        included:!warning,
-        warning:warning,
-        participantId:ptRes.status==='confident'?ptRes.participantId:null,
-        participantStatus:ptRes.status,
-        participantCandidates:ptRes.candidates||[],
-        shiftTypeId:stRes.shiftTypeId,
-        shiftTypeStatus:stRes.status,
-        shiftKind:stRes.shiftKind,
-        // Sleepover matches default to the SCHADS 1-hour active floor;
-        // editable per shift in the Stage 2 review screen.
-        activeMins:stRes.shiftKind==='sleepover'?SCHADS_SLEEPOVER_ACTIVE_MIN_HRS*60:0,
-        // Employee travel reimbursement km carried from the Excel row.
-        travelKm:parseFloat(s.travelKm)||0
-      };
-    });
-
-    return{
-      fileName:pr.fileName,
-      employeeName:pr.employeeName,
-      periodStart:pr.periodStart,
-      periodEnd:pr.periodEnd,
-      empMatch:empMatch,
-      shifts:shifts,
-      // Still-clocked-in rows surfaced by the Excel parser (informational only).
-      incomplete:pr.incomplete||[],
-      error:pr.error||null
-    };
-  });
+  return tscEnrichResults(parsedResults, {nameMap:S.tsNameMap, emps:S.emps, participants:S.participants, scheduleBlocks:S.scheduleBlocks});
 }
 
-// Re-run only shift-type matching across all enriched results (called after a new
-// shift type is created inline so sibling shifts snap to it immediately).
-// Operator decisions are never overwritten: a shift marked one-off, or one
-// whose block was picked by hand (s.manualPick), keeps what was chosen.
-function ctRematchShiftTypes(enrichedResults){
-  enrichedResults.forEach(function(er){
-    (er.shifts||[]).forEach(function(s){
-      if(!s.participantId)return;
-      if(s.shiftTypeStatus==='oneoff'||s.manualPick)return;
-      var stRes=ctMatchShiftType(s,s.participantId);
-      s.shiftTypeId=stRes.shiftTypeId;
-      s.shiftTypeStatus=stRes.status;
-      s.shiftKind=stRes.shiftKind;
-      if(stRes.shiftKind==='sleepover'&&!s.activeMins)s.activeMins=SCHADS_SLEEPOVER_ACTIVE_MIN_HRS*60;
-    });
-  });
-}
+// Called after a new block is created inline so sibling shifts snap to it.
+function ctRematchShiftTypes(enrichedResults){ tscRematchShiftTypes(enrichedResults, S.scheduleBlocks); }
 
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -7136,13 +6636,6 @@ function autoFillRates() {
   if (!phEl.value)  phEl.placeholder  = 'auto ' + (base * 2.25).toFixed(2);
 }
 
-function resolveSleepoverFlatRate(emp){
-  if(emp && emp.sleepover_flat_rate!==null && emp.sleepover_flat_rate!==undefined && emp.sleepover_flat_rate!==''){
-    var v=parseFloat(emp.sleepover_flat_rate);
-    if(!isNaN(v)) return v;
-  }
-  return SCHADS_SLEEPOVER_ALLOWANCE;
-}
 
 function getEmpRate(emp, dayType) {
   // dayType: 'weekday','saturday','sunday','holiday'
@@ -12029,6 +11522,7 @@ checkAuth();
 // ── Step 4: Timesheet Import Modal ──────────────────────────────────────────
 
 var _tsEnriched = [];     // live enriched results for stage 2/3
+var _tsDraft = null;      // the pay_run_drafts row under review, or null for a file dropped in by hand
 var _tsStage = 1;
 var _tsNewSTContext = null; // {erIdx, shiftIdx} for inline shift-type creator
 
@@ -12051,7 +11545,9 @@ function openTsImport(){
   if(S._scheduleBlocksTableMissing||S._nameMapTableMissing){
     showToast(TS_SETUP_HINT,'err'); return;
   }
-  _tsEnriched=[];_tsStage=1;_tsNewSTContext=null;
+  _tsEnriched=[];_tsStage=1;_tsNewSTContext=null;_tsDraft=null;
+  eid('ts-btn-reject').style.display='none';
+  eid('ts-draft-note').style.display='none';
   eid('ts-stage-1').style.display='';
   eid('ts-stage-2').style.display='none';
   eid('ts-stage-3').style.display='none';
@@ -12067,7 +11563,7 @@ function openTsImport(){
   eid('m-ts-import').style.display='flex';
 }
 
-function closeTsImport(){ eid('m-ts-import').style.display='none'; }
+function closeTsImport(){ eid('m-ts-import').style.display='none'; _tsDraft=null; }
 
 function onTsFileSelect(input){ onTsFileDrop(input.files); }
 
@@ -12122,35 +11618,14 @@ async function runTsParse(files){
 // Day-type chip: returns {label, color} for a YYYY-MM-DD date string, as THIS
 // employee is paid (see wageDayType)
 function tsDayType(dateStr,emp){
-  if(VIC_HOLIDAYS[dateStr]&&empGetsPhRate(emp))return{label:'PH',name:VIC_HOLIDAYS[dateStr],bg:'rgba(188,140,255,.2)',col:'#bc8cff'};
-  var p=dateStr.split('-');var d=new Date(parseInt(p[0]),parseInt(p[1])-1,parseInt(p[2]));
-  var dow=d.getDay();
-  if(dow===6)return{label:'Sat',name:null,bg:'rgba(59,130,246,.15)',col:'#60a5fa'};
-  if(dow===0)return{label:'Sun',name:null,bg:'rgba(16,185,129,.15)',col:'#34d399'};
+  var t=tsWageDayType(dateStr,emp);
+  if(t==='holiday')return{label:'PH',name:VIC_HOLIDAYS[dateStr],bg:'rgba(188,140,255,.2)',col:'#bc8cff'};
+  if(t==='saturday')return{label:'Sat',name:null,bg:'rgba(59,130,246,.15)',col:'#60a5fa'};
+  if(t==='sunday')return{label:'Sun',name:null,bg:'rgba(16,185,129,.15)',col:'#34d399'};
   return{label:'Wkday',name:null,bg:'var(--bg5)',col:'var(--text2)'};
 }
 
-// Compute per-employee hour/sleepover totals from included shifts
 function tsErEmp(er){return (S.emps||[]).find(function(e){return e.id===er.empMatch.employee_id;});}
-function tsTotals(shifts,emp){
-  // Buckets hold PAID hours: an ordinary shift over 5h loses its 30 min unpaid
-  // lunch from the bucket of its own start date. breakMins/breakShifts let the
-  // review card and Stage 3 show why paid hours sit below the clock window.
-  var tot={wd:0,sat:0,sun:0,ph:0,sleep:0,activeMins:0,breakMins:0,breakShifts:0};
-  shifts.forEach(function(s){
-    if(!s.included)return;
-    if(s.shiftKind==='sleepover'){tot.sleep++;tot.activeMins+=s.activeMins||0;return;}
-    var brk=unpaidBreakMinsFor(s.duration);
-    var paid=paidHrsAfterBreak(s.duration);
-    if(brk>0){tot.breakMins+=brk;tot.breakShifts++;}
-    var dt=tsDayType(s.date,emp);
-    if(dt.label==='PH')tot.ph+=paid;
-    else if(dt.label==='Sat')tot.sat+=paid;
-    else if(dt.label==='Sun')tot.sun+=paid;
-    else tot.wd+=paid;
-  });
-  return tot;
-}
 
 // Count shifts that are included but still have unresolved employee / participant / shift type
 function tsBlockerCount(){
@@ -12160,6 +11635,8 @@ function tsBlockerCount(){
     if(er.error&&!er.shifts.length)return; // parse-fail file
     if(er.empMatch.dupError){n++;return;} // duplicate file
     if(!er.empMatch.employee_id)n++;
+    // A Ledger draft: a worker matched by name guess must be confirmed first.
+    else if(_tsDraft&&er.empMatch.status==='auto')n++;
     (er.shifts||[]).forEach(function(s){
       if(!s.included)return;
       if(!s.participantId)n++;
@@ -12176,6 +11653,7 @@ function tsUpdateFooter(){
   var btn=eid('ts-btn-next');
   if(b>0){bc.textContent=b+' issue'+(b!==1?'s':'')+' to resolve';btn.disabled=true;btn.style.opacity='.5';}
   else{bc.textContent='';btn.disabled=false;btn.style.opacity='';}
+  if(_tsStage===2)tsRenderLimitAlerts('ts-limit-alerts');
 }
 
 function renderTsStage2(periodWarn){
@@ -12191,6 +11669,9 @@ function renderTsStage2(periodWarn){
     var ms=new Date(+p0[0],+p0[1]-1,+p0[2]);var me=new Date(+p1[0],+p1[1]-1,+p1[2]);
     ph.textContent='Fortnight '+ms.getDate()+' '+SHORT[ms.getMonth()]+' – '+me.getDate()+' '+SHORT[me.getMonth()]+' '+me.getFullYear();
   }
+
+  tsRenderDraftNote();
+  tsRenderLimitAlerts('ts-limit-alerts');
 
   var errors=[],ignored=[],cards=[];
   _tsEnriched.forEach(function(er,idx){
@@ -12237,6 +11718,7 @@ function renderTsEmpCard(er,idx){
   }else if(er.empMatch.status==='auto'){
     var emp=(S.emps||[]).find(function(e){return e.id===er.empMatch.employee_id;});
     empHeader='<span style="color:#f59e0b;font-size:11px">&#9654; Auto-matched: '+(emp?emp.name:er.employeeName)+'</span>'
+      +(_tsDraft?'<button class="btn btn-outline btn-sm" style="font-size:11px;padding:2px 8px" onclick="tsConfirmEmployee('+idx+')" title="Saves this match, so this name is never guessed again">Confirm</button>':'')
       +tsEmpDropdown(er,idx,er.empMatch.employee_id);
   }else{
     empHeader='<span style="color:var(--out);font-size:11px">Needs assignment</span>'
@@ -12682,117 +12164,14 @@ function tsBack(){
   }
 }
 
-// Prices imported sleepover shifts with the same model as manual pay runs:
-// per shift, an inactive FLAT component plus active hours at the employee's
-// ordinary rate for the calendar day the active segment actually falls on.
-// Rate resolution is one-off against THIS file's matched employee (manual $
-// on the block wins; employee-sourced falls back to the employee's profile).
-// Nothing is ever written back to assigned_employee_ids.
-function tsComputeSleepoverPay(shifts, emp){
-  var flatSum=0, activeSum=0, count=0, perShift=[];
-  (shifts||[]).forEach(function(s){
-    if(s.shiftKind!=='sleepover'||s.included===false)return;
-    count++;
-    var block=s.shiftTypeId?(S.scheduleBlocks||[]).find(function(b){return b.id===s.shiftTypeId;}):null;
-    var flatAmt=null;
-    if(block){
-      var r=resolveBlockRate(block, emp?emp.id:null);
-      if(r.flat!=null)flatAmt=parseFloat(r.flat)||0;
-    }
-    if(flatAmt==null)flatAmt=resolveSleepoverFlatRate(emp);
-    var mins=parseFloat(s.activeMins)||0;
-    var activeHrs=mins>0?Math.max(SCHADS_SLEEPOVER_ACTIVE_MIN_HRS,+(mins/60).toFixed(2)):0;
-    var dp=String(s.date||'').split('-');
-    var startDay=dp.length===3?new Date(parseInt(dp[0]),parseInt(dp[1])-1,parseInt(dp[2])):null;
-    // Where the shift matched a schedule block, that block's configured active
-    // window positions the segment — measured against THIS shift's real
-    // clock-in/out, not the block's nominal times. Unmatched shifts (and blocks
-    // predating the split-times columns) keep the end-anchored fallback.
-    // Duration still comes from s.activeMins: it is operator-editable in the
-    // Stage 2 review, so it must not be overwritten from the block here.
-    var activeDay=(startDay&&!isNaN(startDay.getTime()))
-      ?sleepoverActiveSegmentDay(startDay,s['in'],s.out,activeHrs,
-                                 block?block.active_start:null, block?block.active_end:null)
-      :null;
-    var activeType=activeDay?wageDayType(emp,activeDay):'weekday';
-    var activeRate=getEmployeeDayRate(emp,activeType);
-    var activeAmt=+(activeHrs*activeRate).toFixed(2);
-    flatSum+=flatAmt;activeSum+=activeAmt;
-    perShift.push({shift:s,flatAmt:+flatAmt.toFixed(2),activeHrs:activeHrs,activeRate:activeRate,
-      activeDate:activeDay?fmtDate(activeDay):(s.date||null),activeType:activeType,activeAmt:activeAmt,
-      payAmt:+(flatAmt+activeAmt).toFixed(2)});
-  });
-  return {count:count,flatSum:+flatSum.toFixed(2),activeSum:+activeSum.toFixed(2),
-    total:+(flatSum+activeSum).toFixed(2),perShift:perShift};
-}
-
 // Map a tsDayType() chip label onto the day-type keys getEmployeeDayRate takes.
 var TS_DAY_TYPE_BY_LABEL={'PH':'holiday','Sat':'saturday','Sun':'sunday','Wkday':'weekday'};
-function tsDayTypeName(dayType){
-  if(dayType==='holiday') return 'Public Holiday';
-  if(dayType==='saturday') return 'Saturday';
-  if(dayType==='sunday') return 'Sunday';
-  return 'Weekday';
-}
 
-// THE single pricing authority for timesheet-import pay runs. Stage 3's figure
-// and the gross_pay tsCreatePayRuns inserts both come from here, so what the
-// operator approves is what lands in the database — and the returned lines are
-// what the payslip renders, so the lines always sum to the gross.
-//
-// Every ordinary hour prices at getEmployeeDayRate(emp, dayType), the same
-// resolver the manual day grid and genPayslip use. That is what fixes PH hours
-// silently billing at pay_rate*2.25 while the employee profile carried a
-// ph_rate override. No inline multipliers live in this file any more.
-//
-// Sleepovers go through tsComputeSleepoverPay unchanged (block-resolved flat
-// allowance + active hours at the ordinary rate of the day the active segment
-// actually falls on). Travel is km * EMPLOYEE_TRAVEL_KM_RATE, folded into gross.
+// Pricing for timesheet-import pay runs. Stage 3's figure and the gross_pay
+// tsCreatePayRuns inserts both come from here, so what the operator approves is
+// what lands in the database. The rules live in priceTimesheetRun (pay-core.js).
 function tsPriceRun(emp, includedShifts){
-  var shifts=(includedShifts||[]).filter(function(s){ return s && s.included!==false; });
-  var lines=[];
-  var hourlyGross=0;
-
-  shifts.forEach(function(s){
-    if(s.shiftKind==='sleepover') return; // priced below, as flat + active
-    var clockHrs=parseFloat(s.duration)||0;
-    if(!(clockHrs>0)) return;
-    // Unpaid lunch: over 5 clock hours pays 30 min less, at this shift's rate.
-    var breakMins=unpaidBreakMinsFor(clockHrs);
-    var hrs=paidHrsAfterBreak(clockHrs);
-    var dayType=TS_DAY_TYPE_BY_LABEL[tsDayType(s.date,emp).label]||'weekday';
-    var rate=getEmployeeDayRate(emp,dayType);
-    var amt=+(hrs*rate).toFixed(2);
-    lines.push({date:s.date,dayType:dayType,kind:'ordinary',hrs:+hrs,rate:rate,amt:amt,
-      clockHrs:clockHrs,breakMins:breakMins,
-      label:tsDayTypeName(dayType)+(breakMins?' ('+clockHrs.toFixed(1)+'h less '+breakMins+' min unpaid lunch)':''),shift:s});
-    hourlyGross+=amt;
-  });
-
-  var sleepPay=tsComputeSleepoverPay(shifts, emp);
-  sleepPay.perShift.forEach(function(ps){
-    var totHrs=parseFloat(ps.shift.duration)||0;
-    lines.push({date:ps.shift.date,dayType:'flat',kind:'sleepover_flat',
-      hrs:+Math.max(0,totHrs-ps.activeHrs).toFixed(2),rate:null,amt:ps.flatAmt,
-      label:'Sleepover (inactive)',shift:ps.shift,perShift:ps});
-    if(ps.activeHrs>0){
-      lines.push({date:ps.activeDate,dayType:ps.activeType,kind:'sleepover_active',
-        hrs:ps.activeHrs,rate:ps.activeRate,amt:ps.activeAmt,
-        label:'Sleepover active — '+tsDayTypeName(ps.activeType),shift:ps.shift,perShift:ps});
-    }
-  });
-
-  var travelKm=shifts.reduce(function(a,s){ return a+(parseFloat(s.travelKm)||0); },0);
-  var travelAmt=+(travelKm*EMPLOYEE_TRAVEL_KM_RATE).toFixed(2);
-  if(travelAmt>0){
-    lines.push({date:null,dayType:null,kind:'travel',hrs:null,rate:EMPLOYEE_TRAVEL_KM_RATE,
-      amt:travelAmt,label:'Travel — '+(+travelKm.toFixed(1))+'km'});
-  }
-
-  hourlyGross=+hourlyGross.toFixed(2);
-  return {lines:lines,hourlyGross:hourlyGross,sleepPay:sleepPay,
-    travelKm:+travelKm.toFixed(2),travelAmt:travelAmt,
-    gross:+(hourlyGross+sleepPay.total+travelAmt).toFixed(2)};
+  return priceTimesheetRun(emp, includedShifts, S.scheduleBlocks);
 }
 
 // Stage 3 per-employee breakdown: every priced line, expandable.
@@ -12873,7 +12252,7 @@ function renderTsStage3(){
         +'<label style="cursor:pointer;margin-right:8px"><input type="checkbox" id="ts-payg-'+eid_+'"'+paygDefault+'> PAYG</label>'
         +'<label style="cursor:pointer"><input type="checkbox" id="ts-super-'+eid_+'"'+paygDefault+'> Super</label>'
       +'</td>'
-      +'<td style="padding:7px 10px;font-size:13px;font-weight:700;text-align:right;color:var(--green)">'+fmt(gross)+'</td>'
+      +'<td style="padding:7px 10px;font-size:13px;font-weight:700;text-align:right;color:var(--green)">'+fmt(gross)+tsLedgerFigure(eid_,gross)+'</td>'
       +'</tr>');
 
     // Collapsed per-employee breakdown — every priced line, so the operator can
@@ -12908,8 +12287,9 @@ function renderTsStage3(){
   // priceable counts only the employees actually priced above — i.e. those with
   // at least one included shift — so the button never promises a run that
   // tsCreatePayRuns will skip.
-  eid('ts-btn-create').textContent='Create '+priceable+' draft pay run'+(priceable!==1?'s':'');
+  eid('ts-btn-create').textContent=(_tsDraft?'Approve: create ':'Create ')+priceable+' pay run'+(priceable!==1?'s':'');
   eid('ts-btn-create').style.display='';
+  tsRenderLimitAlerts('ts-limit-alerts-3');
 
   eid('ts-confirm-body').innerHTML=warnHtml
     +'<table style="width:100%;border-collapse:collapse;font-size:12px">'
@@ -12937,9 +12317,21 @@ function tsDowLabel(dateStr){
 
 async function tsCreatePayRuns(){
   var btn=eid('ts-btn-create');
+  var btnLabel=btn?btn.textContent:'';
   if(btn){btn.disabled=true;btn.textContent='Creating...';}
 
-  var created=0,skipped=[],errors=[];
+  var created=0,skipped=[],errors=[],createdIds=[];
+  var draft=_tsDraft;
+  if(draft){
+    // Read it fresh: another tab may have approved or rejected it already.
+    var chk=await sb2.from('pay_run_drafts').select('status').eq('id',draft.id).maybeSingle();
+    if(chk.error||!chk.data||chk.data.status!=='pending'){
+      showToast(chk.error?'Could not check the draft: '+chk.error.message:'This draft is no longer pending. Reload the page.','err');
+      if(btn){btn.disabled=false;btn.textContent=btnLabel;}
+      return;
+    }
+    if(tsBlockerCount()>0){ showToast('Resolve every issue first','err'); if(btn){btn.disabled=false;btn.textContent=btnLabel;} return; }
+  }
 
   for(var i=0;i<_tsEnriched.length;i++){
     var er=_tsEnriched[i];
@@ -12986,10 +12378,7 @@ async function tsCreatePayRuns(){
     // Per-employee PAYG/super toggle from Stage 3 (defaults off for contractors).
     var paygOn=(eid('ts-payg-'+emp.id)||{checked:true}).checked;
     var superOn=(eid('ts-super-'+emp.id)||{checked:true}).checked;
-    var annualEq=gross*26;
-    var tax=paygOn?+(paygCalc(annualEq)/26).toFixed(2):0;
-    var sup=superOn?+(gross*getSuperRate(er.periodEnd||tod())).toFixed(2):0;
-    var p={gross:gross,tax:tax,sup:sup,net:+(gross-tax).toFixed(2)};
+    var p=payTaxSuperNet(gross, paygOn, superOn, er.periodEnd||tod());
 
     // Build day_breakdown — one entry per included shift + sleepover_meta + travel_meta + import_meta
     var dayBreakdown=included.map(function(s){
@@ -13056,12 +12445,14 @@ async function tsCreatePayRuns(){
       dayBreakdown.push({type:'travel_meta',km:totalKm,rate:EMPLOYEE_TRAVEL_KM_RATE,amount:travelAmt});
     }
 
-    dayBreakdown.push({
+    var importMeta={
       type:'import_meta',
       source:'connecteam',
       file:er.fileName||'',
       imported_at:new Date().toISOString()
-    });
+    };
+    if(draft){ importMeta.via='ledger'; importMeta.draft_id=draft.id; }
+    dayBreakdown.push(importMeta);
 
     var paidDate=nextFriday(er.periodEnd);
     var insertRow={
@@ -13088,6 +12479,7 @@ async function tsCreatePayRuns(){
     if(res.error){errors.push(emp.name+': '+res.error.message);continue;}
 
     var run=res.data[0];
+    createdIds.push(run.id);
     run._empName=emp.name;
     S.runs.unshift(run);
     sortRuns(S.runs); // land it where a refresh would put it, not just at the top
@@ -13108,11 +12500,24 @@ async function tsCreatePayRuns(){
 
   if(btn){btn.disabled=false;}
 
+  var draftNote='';
+  if(draft&&created){
+    if(errors.length){
+      draftNote='Draft left pending: some runs failed. Fix them, then approve again (created runs will show as duplicates).';
+    }else{
+      var ap=await sb2.from('pay_run_drafts').update({status:'approved',reviewed_by:S.staff&&S.staff.id,reviewed_at:new Date().toISOString(),pay_run_ids:createdIds})
+        .eq('id',draft.id).eq('status','pending').select('id');
+      if(ap.error||!ap.data||!ap.data.length) draftNote='Pay runs created, but the draft was not marked approved'+(ap.error?': '+ap.error.message:'')+'.';
+      else S.payRunDrafts=(S.payRunDrafts||[]).filter(function(d){return d.id!==draft.id;});
+    }
+  }
+
   var msgs=[];
   if(created)msgs.push(created+' pay run'+(created!==1?'s':'')+' created');
+  if(draftNote)msgs.push(draftNote);
   if(skipped.length)msgs.push(skipped.length+' skipped: '+skipped.join(', '));
   if(errors.length)msgs.push('Errors: '+errors.join('; '));
-  showToast(msgs.join(' · ')||(errors.length?'Failed':'Done'),errors.length?'err':'ok');
+  showToast(msgs.join(' · ')||(errors.length?'Failed':'Done'),errors.length||draftNote?'err':'ok');
 
   if(created){
     closeTsImport();
@@ -13120,6 +12525,119 @@ async function tsCreatePayRuns(){
     nav('payroll');
     scheduleWisePayrunRechecks();
   }
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+
+// ── Ledger drafts ──────────────────────────────────────────────────────────
+// Ledger (Hermes agent) hands in the fortnight's timesheet through
+// netlify/functions/ledger.js, which stores a row in pay_run_drafts (admin
+// only). Review opens the same import screen on the draft's rows, matched and
+// priced again here with today's data; Approve runs tsCreatePayRuns unchanged
+// and then marks the draft approved. A draft never becomes a pay run any
+// other way, and nothing here touches Wise.
+function tsEsc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function tsDmy(d){ return d?String(d).split('-').reverse().join('/'):''; }
+
+function renderPrDrafts(){
+  var box=eid('pr-drafts'); if(!box)return;
+  var ds=isAdmin()?(S.payRunDrafts||[]):[];
+  if(!ds.length){box.innerHTML='';return;}
+  box.innerHTML=ds.map(function(d){
+    var nW=((d.preview&&d.preview.workers)||[]).length;
+    var at=d.submitted_at?new Date(d.submitted_at).toLocaleString('en-AU',{timeZone:'Australia/Melbourne',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+    var alerts=(d.alerts||[]).map(function(a){
+      return '<div style="font-size:12px;margin-top:4px;color:'+(a.over?'var(--out)':'var(--text2)')+'">'+(a.over?'&#9888; ':'')+tsEsc(a.participant)+': '+fmt(a.total)+' of '+fmt(a.limit)+' fortnightly wage limit'+(a.over?' (over by '+fmt(a.total-a.limit)+')':'')+'</div>';
+    }).join('');
+    return '<div class="card" style="border-color:rgba(59,130,246,.4);margin-bottom:12px"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">'
+      +'<div style="flex:1;min-width:240px"><div style="font-weight:700">Draft pay run from Ledger: '+tsDmy(d.period_start)+' – '+tsDmy(d.period_end)+'</div>'
+      +'<div style="font-size:12px;color:var(--text3);margin-top:2px">Handed in '+tsEsc(at)+' · '+nW+' worker'+(nW!==1?'s':'')+' · '
+      +(d.blocking_count?'<span style="color:var(--gold)">'+d.blocking_count+' to resolve when it arrived</span>':'nothing to resolve when it arrived')+'</div>'+alerts+'</div>'
+      +'<button class="btn btn-outline btn-sm" style="color:var(--out);border-color:var(--out)" onclick="tsRejectDraft(\''+d.id+'\')">Reject</button>'
+      +'<button class="btn btn-primary btn-sm" onclick="openTsDraft(\''+d.id+'\')">Review</button>'
+      +'</div></div>';
+  }).join('');
+}
+
+function openTsDraft(id){
+  var d=(S.payRunDrafts||[]).find(function(x){return x.id===id;});
+  if(!d){showToast('Draft not found. Reload the page.','err');return;}
+  openTsImport();
+  if(eid('m-ts-import').style.display!=='flex')return; // openTsImport refused (setup missing)
+  _tsDraft=d;
+  eid('ts-stage-1').style.display='none';
+  // Same reading and matching as a dropped file, on the rows Ledger sent.
+  var parsed=xlParseRows(d.rows,d.file_name);
+  var periodWarn=ctValidatePeriods(parsed);
+  _tsEnriched=ctEnrichResults(parsed);
+  _tsStage=2;
+  eid('ts-stage-2').style.display='';
+  eid('ts-btn-next').style.display='';
+  eid('ts-btn-reject').style.display='';
+  renderTsStage2(periodWarn);
+}
+
+function tsRenderDraftNote(){
+  var el=eid('ts-draft-note'); if(!el)return;
+  if(!_tsDraft){el.style.display='none';return;}
+  var guessed=_tsEnriched.filter(function(er){return er.empMatch&&er.empMatch.status==='auto';}).length;
+  el.style.display='';
+  el.innerHTML='Draft from Ledger · '+tsEsc(_tsDraft.file_name)+'. Everything below was matched again just now with today\'s data. '
+    +(guessed?'<b>'+guessed+' worker'+(guessed!==1?'s were':' was')+' matched by name guess</b>: press Confirm on each (it is saved, so the name is never guessed again). ':'')
+    +'Nothing is created until you press Approve.';
+}
+
+function tsConfirmEmployee(idx){
+  var er=_tsEnriched[idx]; if(!er||!er.empMatch.employee_id)return;
+  tsSetEmployee(idx, er.empMatch.employee_id, ctNormName(er.employeeName||er.fileName));
+  tsRenderDraftNote();
+}
+
+// Fortnightly wage limits (participants.fortnight_wage_limit): gross wages on
+// every included shift matched to the participant, travel in, super out.
+// Warning only: it never stops a pay run. Recomputed as shifts are edited.
+function tsLimitAlerts(){
+  var byId={}; (S.emps||[]).forEach(function(e){byId[e.id]=e;});
+  return (S.participants||[]).filter(function(p){return +p.fortnight_wage_limit>0;}).map(function(p){
+    var t=tscParticipantWageTotal(_tsEnriched,p.id,byId,S.scheduleBlocks);
+    var limit=+p.fortnight_wage_limit;
+    return {name:p.name,limit:limit,t:t,over:t.total>limit};
+  }).filter(function(a){return a.t.shifts||a.t.unpricedShifts||a.t.salariedShifts;});
+}
+function tsRenderLimitAlerts(elId){
+  var el=eid(elId); if(!el)return;
+  el.innerHTML=tsLimitAlerts().map(function(a){
+    var extra=[];
+    if(a.t.unpricedShifts)extra.push(a.t.unpricedShifts+' shift'+(a.t.unpricedShifts!==1?'s':'')+' with no worker yet, not counted');
+    if(a.t.salariedShifts)extra.push(a.t.salariedShifts+' salaried shift'+(a.t.salariedShifts!==1?'s':'')+', not counted');
+    var col=a.over?'var(--out)':'var(--text2)', bg=a.over?'rgba(248,81,73,.08)':'var(--bg3)', bd=a.over?'rgba(248,81,73,.4)':'var(--border)';
+    return '<div style="background:'+bg+';border:1px solid '+bd+';border-radius:var(--r);padding:8px 12px;font-size:12px;color:'+col+';margin-bottom:10px">'
+      +(a.over?'&#9888; ':'')+'<b>'+tsEsc(a.name)+'</b>: '+fmt(a.t.total)+' of the '+fmt(a.limit)+' fortnightly wage limit'
+      +(a.over?' — <b>over by '+fmt(a.t.total-a.limit)+'</b>. Warning only: the pay runs can still be created.':' ('+fmt(a.limit-a.t.total)+' left)')
+      +'<div style="font-size:11px;color:var(--text3);margin-top:2px">Gross wages on '+a.t.shifts+' shift'+(a.t.shifts!==1?'s':'')+' matched to them, travel included ('+a.t.travelKm+' km), super excluded'+(extra.length?' · '+extra.join(' · '):'')+'</div></div>';
+  }).join('');
+}
+
+// Stage 3: the figure Ledger's file priced at before any edits, beside yours.
+function tsLedgerFigure(empId,gross){
+  if(!_tsDraft)return '';
+  var w=((_tsDraft.preview&&_tsDraft.preview.workers)||[]).find(function(x){return x.employee_id===empId;});
+  if(!w||w.gross==null)return '<div style="font-size:10px;font-weight:400;color:var(--text3)">Ledger: &mdash;</div>';
+  var same=Math.round(w.gross*100)===Math.round(gross*100);
+  return '<div style="font-size:10px;font-weight:'+(same?'400':'700')+';color:'+(same?'var(--text3)':'var(--gold)')+'" title="What Ledger\'s file priced at when it arrived, before your edits">Ledger: '+fmt(w.gross)+(same?'':' ≠')+'</div>';
+}
+
+async function tsRejectDraft(id){
+  id=id||(_tsDraft&&_tsDraft.id); if(!id)return;
+  var note=prompt('Reject this draft? Ledger can hand in a corrected file afterwards.\n\nReason (optional):','');
+  if(note===null)return;
+  var res=await sb2.from('pay_run_drafts').update({status:'rejected',reviewed_by:S.staff&&S.staff.id,reviewed_at:new Date().toISOString(),review_note:note||null})
+    .eq('id',id).eq('status','pending').select('id');
+  if(res.error){showToast('Could not reject: '+res.error.message,'err');return;}
+  showToast(res.data&&res.data.length?'Draft rejected':'That draft was no longer pending',res.data&&res.data.length?'ok':'err');
+  S.payRunDrafts=(S.payRunDrafts||[]).filter(function(d){return d.id!==id;});
+  if(_tsDraft&&_tsDraft.id===id)closeTsImport();
+  renderPR();
 }
 
 // ────────────────────────────────────────────────────────────────────────────

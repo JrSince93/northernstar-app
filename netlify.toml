@@ -1,3 +1,7 @@
 [build]
   publish = "public"
   functions = "netlify/functions"
+
+# ledger.js requires the shared rules from public/. Ship them with the function.
+[functions]
+  included_files = ["public/pay-core.js", "public/ts-core.js"]
